@@ -1360,6 +1360,28 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
       ? round(remainingToAllocate * vatGrossMultiplier(actualPayment.vatPercent))
       : 0;
 
+  // Diagnostics only (no effect on calculations or payloads): single-line JSON for easy CLI retrieval.
+  logger.info(
+    `OVERPAYMENT_DIAGNOSTICS ${JSON.stringify({
+      actualPaymentItemId,
+      originalReceiptAmountInclVat: actualPayment.receiptAmount,
+      receiptAmountBeforeVat: actualPayment.receiptAmountBeforeVat,
+      vatPercent: actualPayment.vatPercent,
+      totalAllocatedBeforeVat: round(pending.reduce((sum, p) => sum + p.allocation.amountUsed, 0)),
+      remainingToAllocate,
+      stoppedWithOpenItems,
+      pendingSubitems: pending.length,
+      finalAllocationStatus: lastPending
+        ? contractualPaymentStatusFromAllocation(lastPending.allocation)
+        : null,
+      finalRemainingPrincipal: lastPending?.allocation.remainingPrincipal ?? null,
+      finalRemainingInterest: lastPending?.allocation.remainingInterest ?? null,
+      finalRemainingIndexation: lastPending?.allocation.remainingIndexation ?? null,
+      overpaymentAfterVat,
+      overpaymentIncludedInPayload: overpaymentAfterVat > 0 && lastPending !== undefined,
+    })}`
+  );
+
   for (const p of pending) {
     const payload = createSubitemPayload(
       paymentDate,

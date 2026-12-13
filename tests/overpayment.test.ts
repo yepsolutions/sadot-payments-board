@@ -430,3 +430,71 @@ test('apartment: across several items, excess only on the final subitem', async 
   assert.ok(expected > 0);
   assert.equal(created[1].columnValues[OVERPAY_COL], String(expected));
 });
+
+// ─── Diagnostics log ─────────────────────────────────────────────────────────
+
+function captureDiagnostics(): { lines: string[] } {
+  const lines: string[] = [];
+  console.log = (...args: unknown[]) => {
+    const text = args.map(String).join(' ');
+    if (text.includes('OVERPAYMENT_DIAGNOSTICS')) lines.push(text);
+  };
+  return { lines };
+}
+
+function parseDiagnostics(line: string): Record<string, unknown> {
+  const json = line.slice(line.indexOf('OVERPAYMENT_DIAGNOSTICS ') + 'OVERPAYMENT_DIAGNOSTICS '.length);
+  assert.equal(json.includes('\n'), false, 'must be a single line');
+  return JSON.parse(json);
+}
+
+test('diagnostics: one single-line JSON log with all fields when an overpayment is recorded', async () => {
+  contractualItems = [item('1', '1 Payment', 1000, '2026-01-10')];
+  actualPayment = { amount: 1300, vat: 18 };
+  const { lines } = captureDiagnostics();
+
+  await applyPayment({ actualPaymentItemId: '900' });
+
+  assert.equal(lines.length, 1);
+  assert.deepEqual(parseDiagnostics(lines[0]), {
+    actualPaymentItemId: '900',
+    originalReceiptAmountInclVat: 1300,
+    receiptAmountBeforeVat: 1300,
+    vatPercent: 18,
+    totalAllocatedBeforeVat: 1000,
+    remainingToAllocate: 300,
+    stoppedWithOpenItems: false,
+    pendingSubitems: 1,
+    finalAllocationStatus: 'הושלם',
+    finalRemainingPrincipal: 0,
+    finalRemainingInterest: 0,
+    finalRemainingIndexation: 0,
+    overpaymentAfterVat: 354,
+    overpaymentIncludedInPayload: true,
+  });
+  assert.equal(created[0].columnValues[OVERPAY_COL], '354');
+});
+
+test('diagnostics: logged even without an overpayment, and when nothing is allocated', async () => {
+  contractualItems = [item('1', '1 Payment', 1000, '2026-01-10')];
+  actualPayment = { amount: 1000, vat: 0 };
+  let cap = captureDiagnostics();
+  await applyPayment({ actualPaymentItemId: '900' });
+  assert.equal(cap.lines.length, 1);
+  let d = parseDiagnostics(cap.lines[0]);
+  assert.equal(d.remainingToAllocate, 0);
+  assert.equal(d.overpaymentAfterVat, 0);
+  assert.equal(d.overpaymentIncludedInPayload, false);
+
+  // Receipt after full settlement: no pending subitem.
+  actualPayment = { amount: 250, vat: 18 };
+  cap = captureDiagnostics();
+  await applyPayment({ actualPaymentItemId: '900' });
+  d = parseDiagnostics(cap.lines[0]);
+  assert.equal(d.pendingSubitems, 0);
+  assert.equal(d.finalAllocationStatus, null);
+  assert.equal(d.finalRemainingPrincipal, null);
+  assert.equal(d.remainingToAllocate, 250);
+  assert.equal(d.overpaymentAfterVat, 0);
+  assert.equal(d.overpaymentIncludedInPayload, false);
+});
