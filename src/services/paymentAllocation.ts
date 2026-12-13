@@ -1121,7 +1121,9 @@ export function createSubitemPayload(
   isPartOfSplitPayment: boolean,
   paymentCategory: PaymentCategory,
   /** % מע"מ from actual payment — copied to subitem and used for יתרת תשלום אחרי מע"מ */
-  vatPercent: number
+  vatPercent: number,
+  /** Informational only (VAT-inclusive). Written only when > 0; never read back by settlement. */
+  overpaymentAfterVat = 0
 ): SubitemPayload {
   const sub = CONTRACTUAL_PAYMENTS.subitems;
   /** Pre-VAT amounts actually allocated in this subitem (same as mm1bkqds + mm19panw + mm1srrt5). */
@@ -1153,6 +1155,9 @@ export function createSubitemPayload(
     [sub.vatPercent]: String(round(vatPercent)),
     [sub.remainingPaymentAfterVat]: String(remainingPaymentAfterVat),
   };
+  if (overpaymentAfterVat > 0) {
+    columnValues[sub.overpaymentAfterVat] = String(overpaymentAfterVat);
+  }
   if (isPartOfSplitPayment) {
     // Status index 1 = "כן" on this column; must be an object, not a stringified blob (create_subitem stringifies column_values once).
     columnValues[sub.splitPaymentIndicator] = { index: 1 };
@@ -1303,6 +1308,8 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
     balances: BalancesBeforePayment;
   };
   const pending: PendingSubitem[] = [];
+  /** True when the loop stopped on an unsuccessful allocation while items may still be open. */
+  let stoppedWithOpenItems = false;
 
   for (const item of contractualItems) {
     if (remainingToAllocate <= 0) break;
@@ -1324,7 +1331,10 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
     if (totalRemaining < 0 && remainingToAllocate <= 0) continue;
 
     const allocation = allocatePayment(remainingToAllocate, remaining);
-    if (allocation.amountUsed <= 0) break;
+    if (allocation.amountUsed <= 0) {
+      stoppedWithOpenItems = true;
+      break;
+    }
 
     pending.push({
       parentItemId: item.id,
@@ -1339,6 +1349,17 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
   const paymentSplitAcrossMultiple = pending.length > 1;
   let subitemsCreated = 0;
 
+  // Overpayment (informational, VAT-inclusive): only when the loop ran out of items (not an early
+  // break) and the last subitem created for this receipt closes its item. Reuses remainingToAllocate.
+  const lastPending = pending[pending.length - 1];
+  const overpaymentAfterVat =
+    !stoppedWithOpenItems &&
+    remainingToAllocate > 0 &&
+    lastPending !== undefined &&
+    contractualPaymentStatusFromAllocation(lastPending.allocation) === 'הושלם'
+      ? round(remainingToAllocate * vatGrossMultiplier(actualPayment.vatPercent))
+      : 0;
+
   for (const p of pending) {
     const payload = createSubitemPayload(
       paymentDate,
@@ -1349,7 +1370,8 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
       actualPayment.receiptAmount,
       paymentSplitAcrossMultiple,
       actualPayment.paymentCategory,
-      actualPayment.vatPercent
+      actualPayment.vatPercent,
+      p === lastPending ? overpaymentAfterVat : 0
     );
 
     await createSubitem(p.parentItemId, payload);
@@ -1372,6 +1394,8 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
     logger.warn('Payment amount exceeded all contractual items', {
       actualPaymentItemId,
       unallocated: remainingToAllocate,
+      overpaymentAfterVat,
+      recordedOnSubitem: overpaymentAfterVat > 0,
     });
   }
 

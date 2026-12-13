@@ -55,6 +55,8 @@ export const CONTRACTUAL_PAYMENTS = {
     vatPercent: "numeric_mm2bkbnx",
     /** יתרת תשלום אחרי מע"מ — (interest + indexation + principal paid this line) × (1 + VAT) */
     remainingPaymentAfterVat: "numeric_mm2b5r02",
+    /** Overpayment incl. VAT — informational only, write-only; never read by settlement or PDF */
+    overpaymentAfterVat: "numeric_mma01yxr",
   } as const,
 } as const;
 
