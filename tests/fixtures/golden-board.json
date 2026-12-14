@@ -1,0 +1,1135 @@
+{
+  "customer: before-15th (day 14 -> month-2)": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Mar 14, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "1749.04",
+          "numeric_mm1f31qx": "4846.15",
+          "numeric_mm1bkqds": "1749.04",
+          "numeric_mm19panw": "4846.15",
+          "numeric_mm1srrt5": "53404.81",
+          "numeric_mm1snkkb": "133",
+          "numeric_mm1sy5px": "8.08",
+          "numeric_mm2b6jvk": "140.5",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "46595.19",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: on-15th (day 15 -> month-1)": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Mar 15, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "1762.19",
+          "numeric_mm1f31qx": "4975.38",
+          "numeric_mm1bkqds": "1762.19",
+          "numeric_mm19panw": "4975.38",
+          "numeric_mm1srrt5": "53262.43",
+          "numeric_mm1snkkb": "134",
+          "numeric_mm1sy5px": "8.29",
+          "numeric_mm2b6jvk": "140.78",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "46737.57",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: year rollover (Jan 10 -> Nov prev year)": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Jan 10, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "920.55",
+          "numeric_mm1f31qx": "4721.54",
+          "numeric_mm1bkqds": "920.55",
+          "numeric_mm19panw": "4721.54",
+          "numeric_mm1srrt5": "54357.91",
+          "numeric_mm1snkkb": "70",
+          "numeric_mm1sy5px": "7.87",
+          "numeric_mm2b6jvk": "140.23",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "45642.09",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: year rollover (Feb 15 -> Jan)": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Feb 15, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "1393.97",
+          "numeric_mm1f31qx": "4846.15",
+          "numeric_mm1bkqds": "1393.97",
+          "numeric_mm19panw": "4846.15",
+          "numeric_mm1srrt5": "53759.88",
+          "numeric_mm1snkkb": "106",
+          "numeric_mm1sy5px": "8.08",
+          "numeric_mm2b6jvk": "140.5",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "46240.12",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: index date override (date_mm2bcmy6)": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Feb 3, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "2630.14",
+          "numeric_mm1f31qx": "4781.54",
+          "numeric_mm1bkqds": "2630.14",
+          "numeric_mm19panw": "4781.54",
+          "numeric_mm1srrt5": "52588.32",
+          "numeric_mm1snkkb": "200",
+          "numeric_mm1sy5px": "7.97",
+          "numeric_mm2b6jvk": "140.36",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "47411.68",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: base index date beats numeric base": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Apr 2, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "1998.9",
+          "numeric_mm1f31qx": "4627.39",
+          "numeric_mm1bkqds": "1998.9",
+          "numeric_mm19panw": "4627.39",
+          "numeric_mm1srrt5": "53373.71",
+          "numeric_mm1snkkb": "152",
+          "numeric_mm1sy5px": "7.71",
+          "numeric_mm2b6jvk": "140.78",
+          "numeric_mm2b58jt": "130.7",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "46626.29",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: base index date on the 15th boundary": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Dec 14, 2025",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "565.48",
+          "numeric_mm1f31qx": "2600.3",
+          "numeric_mm1bkqds": "565.48",
+          "numeric_mm19panw": "2600.3",
+          "numeric_mm1srrt5": "56834.22",
+          "numeric_mm1snkkb": "43",
+          "numeric_mm1sy5px": "4.33",
+          "numeric_mm2b6jvk": "139.39",
+          "numeric_mm2b58jt": "133.6",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "43165.78",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: unpublished target period falls back to newest published": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Dec 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "5444.38",
+          "numeric_mm1f31qx": "6830.77",
+          "numeric_mm1bkqds": "5444.38",
+          "numeric_mm19panw": "6830.77",
+          "numeric_mm1srrt5": "47724.85",
+          "numeric_mm1snkkb": "414",
+          "numeric_mm1sy5px": "11.38",
+          "numeric_mm2b6jvk": "144.8",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "52275.15",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: not index-linked (X): current index still recorded, indexation 0": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Apr 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "60000",
+          "numeric_mm1bp0ht": "60000",
+          "numeric_mm2dhfrf": "60000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "2235.62",
+          "numeric_mm1f31qx": "0",
+          "numeric_mm1bkqds": "2235.62",
+          "numeric_mm19panw": "0",
+          "numeric_mm1srrt5": "57764.38",
+          "numeric_mm1snkkb": "170",
+          "numeric_mm1sy5px": "0",
+          "numeric_mm2b6jvk": "141.06",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "42235.62",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "60000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: split across items + VAT + overpayment": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 2
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Apr 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "236000",
+          "numeric_mm1bp0ht": "112233.72",
+          "numeric_mm2dhfrf": "132435.79",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "3726.03",
+          "numeric_mm1f31qx": "8507.69",
+          "numeric_mm1bkqds": "3726.03",
+          "numeric_mm19panw": "8507.69",
+          "numeric_mm1srrt5": "100000",
+          "numeric_mm1snkkb": "170",
+          "numeric_mm1sy5px": "8.51",
+          "numeric_mm2b6jvk": "141.06",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "0",
+          "numeric_mm2bkbnx": "18",
+          "numeric_mm2b5r02": "132435.79",
+          "color_mm1y2mwy": {
+            "index": 1
+          }
+        }
+      },
+      {
+        "parentId": "2",
+        "name": "Apr 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "236000",
+          "numeric_mm1bp0ht": "55108.64",
+          "numeric_mm2dhfrf": "65028.2",
+          "numeric_mm1fx9bf": "50000",
+          "numeric_mm1fws8v": "854.79",
+          "numeric_mm1f31qx": "4253.85",
+          "numeric_mm1bkqds": "854.79",
+          "numeric_mm19panw": "4253.85",
+          "numeric_mm1srrt5": "50000",
+          "numeric_mm1snkkb": "78",
+          "numeric_mm1sy5px": "8.51",
+          "numeric_mm2b6jvk": "141.06",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "0",
+          "numeric_mm2bkbnx": "18",
+          "numeric_mm2b5r02": "65028.2",
+          "numeric_mma01yxr": "38536.02",
+          "color_mm1y2mwy": {
+            "index": 1
+          }
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "הושלם"
+      },
+      {
+        "itemId": "2",
+        "status": "הושלם"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: second payment on top of a prior subitem": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Jun 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "דירה"
+          },
+          "numeric_mm1z9zy4": "30000",
+          "numeric_mm1bp0ht": "30000",
+          "numeric_mm2dhfrf": "30000",
+          "numeric_mm1fx9bf": "40000",
+          "numeric_mm1fws8v": "2018.9",
+          "numeric_mm1f31qx": "3396.92",
+          "numeric_mm1bkqds": "2018.9",
+          "numeric_mm19panw": "3396.92",
+          "numeric_mm1srrt5": "24584.18",
+          "numeric_mm1snkkb": "231",
+          "numeric_mm1sy5px": "10.32",
+          "numeric_mm2b6jvk": "143.42",
+          "numeric_mm2b58jt": "130",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "15415.82",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "30000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "customer: registration payment needs no index": {
+    "result": {
+      "success": true,
+      "subitemsCreated": 1
+    },
+    "created": [
+      {
+        "parentId": "1",
+        "name": "Apr 20, 2026",
+        "columnValues": {
+          "text_mm1jy3x7": "Receipt 900",
+          "text_mm1y3p6f": "900",
+          "color_mm2br0yj": {
+            "label": "רישום זכויות"
+          },
+          "numeric_mm1z9zy4": "30000",
+          "numeric_mm1bp0ht": "30000",
+          "numeric_mm2dhfrf": "30000",
+          "numeric_mm1fx9bf": "100000",
+          "numeric_mm1fws8v": "0",
+          "numeric_mm1f31qx": "0",
+          "numeric_mm1bkqds": "0",
+          "numeric_mm19panw": "0",
+          "numeric_mm1srrt5": "30000",
+          "numeric_mm1snkkb": "0",
+          "numeric_mm1sy5px": "0",
+          "numeric_mm2b6jvk": "0",
+          "numeric_mm2b58jt": "0",
+          "numeric_mm1cdy74": "0",
+          "numeric_mm1cf2ws": "0",
+          "numeric_mm1cz0x0": "70000",
+          "numeric_mm2bkbnx": "0",
+          "numeric_mm2b5r02": "30000"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "itemId": "1",
+        "status": "חלקי"
+      }
+    ],
+    "supplierUpdates": []
+  },
+  "supplier-apply: construction, dated settlement": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 45812.16,
+      "indexedPayment": 4187.84
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-04-10",
+        "columnValues": {
+          "numeric_mm2szfpk": "50000",
+          "numeric_mm2ks9zk": "4187.84",
+          "numeric_mm2k9k90": "45812.16",
+          "numeric_mm2sdepm": "129.9",
+          "numeric_mm2sarw5": "140.78"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "154187.84",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: construction, payment on the 15th": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 45829.49,
+      "indexedPayment": 4170.51
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-04-15",
+        "columnValues": {
+          "numeric_mm2szfpk": "50000",
+          "numeric_mm2ks9zk": "4170.51",
+          "numeric_mm2k9k90": "45829.49",
+          "numeric_mm2sdepm": "130.2",
+          "numeric_mm2sarw5": "141.06"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "104170.51",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: CPI same base era": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 39105.06,
+      "indexedPayment": 894.94
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-05-16",
+        "columnValues": {
+          "numeric_mm2szfpk": "40000",
+          "numeric_mm2ks9zk": "894.94",
+          "numeric_mm2k9k90": "39105.06",
+          "numeric_mm2sdepm": "102.8",
+          "numeric_mm2sarw5": "105.1"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "80894.94",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: construction, payment dated two months ago (not latest)": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 44530.41,
+      "indexedPayment": 5469.59
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-10-05",
+        "columnValues": {
+          "numeric_mm2szfpk": "50000",
+          "numeric_mm2ks9zk": "5469.59",
+          "numeric_mm2k9k90": "44530.41",
+          "numeric_mm2sdepm": "129.9",
+          "numeric_mm2sarw5": "144.11"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "155469.59",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: construction, unpublished period falls back": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 44264.82,
+      "indexedPayment": 5735.18
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-12-20",
+        "columnValues": {
+          "numeric_mm2szfpk": "50000",
+          "numeric_mm2ks9zk": "5735.18",
+          "numeric_mm2k9k90": "44264.82",
+          "numeric_mm2sdepm": "129.9",
+          "numeric_mm2sarw5": "144.8"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "155735.18",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: indexation switched off (X) still records indices": {
+    "result": {
+      "success": true,
+      "subitemId": "sub-1",
+      "principalPayment": 50000,
+      "indexedPayment": 0
+    },
+    "created": [
+      {
+        "parentId": "700",
+        "name": "2026-04-10",
+        "columnValues": {
+          "numeric_mm2szfpk": "50000",
+          "numeric_mm2ks9zk": "0",
+          "numeric_mm2k9k90": "50000",
+          "numeric_mm2sdepm": "129.9",
+          "numeric_mm2sarw5": "140.78"
+        }
+      }
+    ],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "נוסף"
+          },
+          "numeric_mm2sqmg9": "150000",
+          "numeric_mm2krmyr": ""
+        }
+      }
+    ]
+  },
+  "supplier-apply: unknown indexation type with indexation on fails before any subitem": {
+    "result": {
+      "success": false,
+      "error": "Missing contract indexation type or base index date"
+    },
+    "created": [],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "source",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2kj8ad": {
+            "label": "כשל"
+          }
+        }
+      }
+    ]
+  },
+  "supplier-calc: calc construction (latest vs base date)": {
+    "result": {
+      "success": true,
+      "principalPayment": 200000,
+      "indexedPayment": 25913.04,
+      "totalPayment": 225913.04
+    },
+    "created": [],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "calc",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2vg75r": {
+            "label": "סיים"
+          },
+          "numeric_mm2v52mz": "225913.04"
+        }
+      }
+    ]
+  },
+  "supplier-calc: calc CPI same era (latest vs base date)": {
+    "result": {
+      "success": true,
+      "principalPayment": 120000,
+      "indexedPayment": 2868.53,
+      "totalPayment": 122868.53
+    },
+    "created": [],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "calc",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2vg75r": {
+            "label": "סיים"
+          },
+          "numeric_mm2v52mz": "122868.53"
+        }
+      }
+    ]
+  },
+  "supplier-calc: calc without indexation": {
+    "result": {
+      "success": true,
+      "principalPayment": 90000,
+      "indexedPayment": 0,
+      "totalPayment": 90000
+    },
+    "created": [],
+    "statuses": [],
+    "supplierUpdates": [
+      {
+        "kind": "calc",
+        "boardId": "5092501259",
+        "values": {
+          "color_mm2vg75r": {
+            "label": "סיים"
+          },
+          "numeric_mm2v52mz": "90000"
+        }
+      }
+    ]
+  },
+  "pdf: base index by date": {
+    "success": true,
+    "data": {
+      "header": {
+        "contractName": "Contract 77",
+        "contractNumber": "C-77",
+        "project": "Project X",
+        "signingDate": "2024-05-20",
+        "apartmentDescription": "Project X, Apt 12",
+        "buildingName": null,
+        "totalContractAmount": 1000000,
+        "baseIndex": 130.7,
+        "baseIndexPeriod": "05-2024",
+        "generationDate": "2026-12-13"
+      },
+      "summary": {
+        "totalContractAmount": 1000000,
+        "totalPrincipalPaid": 171100,
+        "totalIndexationPaid": 5900,
+        "currentRemainingBalance": 122147.35
+      },
+      "rows": [
+        {
+          "contractualDueDate": "2025-06-01",
+          "milestoneDescription": "1 First",
+          "principalIncludingVat": 112100,
+          "receipts": [
+            {
+              "receiptDate": "2025-06-09",
+              "receiptAmount": 116820,
+              "principalPaid": 112100,
+              "indexationPaid": 4720,
+              "interestPaid": 0,
+              "indexMonth": "אפריל 2025",
+              "indexValue": 141.25,
+              "indexChangePercent": 4.2,
+              "indexationAmount": 4720,
+              "visualStatus": "paid"
+            }
+          ],
+          "currentBalance": 0,
+          "statusLabel": "הושלם",
+          "visualStatus": "paid",
+          "statusBadge": "שולם",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2025-10-01",
+          "milestoneDescription": "2 Second",
+          "principalIncludingVat": 94400,
+          "receipts": [
+            {
+              "receiptDate": "2025-11-19",
+              "receiptAmount": 60180,
+              "principalPaid": 59000,
+              "indexationPaid": 1180,
+              "interestPaid": 0,
+              "indexMonth": "אוקטובר 2025",
+              "indexValue": 141.8,
+              "indexChangePercent": 1.3,
+              "indexationAmount": 1180,
+              "visualStatus": "paid"
+            },
+            {
+              "receiptDate": null,
+              "receiptAmount": 39547.35,
+              "principalPaid": 35400,
+              "indexationPaid": 748.95,
+              "interestPaid": 3398.4,
+              "indexMonth": "אוקטובר 2026",
+              "indexValue": 144.8,
+              "indexChangePercent": 2.12,
+              "indexationAmount": 748.95,
+              "isRemainder": true,
+              "visualStatus": "due"
+            }
+          ],
+          "currentBalance": 39547.35,
+          "statusLabel": "חלקי",
+          "visualStatus": "due",
+          "statusBadge": "פתוח",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2026-06-01",
+          "milestoneDescription": "3 Third",
+          "principalIncludingVat": 70800,
+          "receipts": [
+            {
+              "receiptDate": null,
+              "receiptAmount": null,
+              "principalPaid": null,
+              "indexationPaid": null,
+              "interestPaid": null,
+              "indexMonth": null,
+              "indexValue": null,
+              "indexChangePercent": null,
+              "indexationAmount": null,
+              "visualStatus": "future"
+            }
+          ],
+          "currentBalance": 70800,
+          "statusLabel": null,
+          "visualStatus": "future",
+          "statusBadge": "עתידי",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2026-09-01",
+          "milestoneDescription": "4 Registration",
+          "principalIncludingVat": 11800,
+          "receipts": [
+            {
+              "receiptDate": null,
+              "receiptAmount": null,
+              "principalPaid": null,
+              "indexationPaid": null,
+              "interestPaid": null,
+              "indexMonth": null,
+              "indexValue": null,
+              "indexChangePercent": null,
+              "indexationAmount": null,
+              "visualStatus": "future"
+            }
+          ],
+          "currentBalance": 11800,
+          "statusLabel": null,
+          "visualStatus": "future",
+          "statusBadge": "רישום זכויות",
+          "paymentCategory": "רישום זכויות"
+        }
+      ]
+    },
+    "filename": "Contract_77-payment-statement.pdf"
+  },
+  "pdf: numeric base index only": {
+    "success": true,
+    "data": {
+      "header": {
+        "contractName": "Contract 77",
+        "contractNumber": "C-77",
+        "project": "Project X",
+        "signingDate": "2024-05-20",
+        "apartmentDescription": "Project X, Apt 12",
+        "buildingName": null,
+        "totalContractAmount": 1000000,
+        "baseIndex": 130.5,
+        "baseIndexPeriod": null,
+        "generationDate": "2026-12-13"
+      },
+      "summary": {
+        "totalContractAmount": 1000000,
+        "totalPrincipalPaid": 171100,
+        "totalIndexationPaid": 5900,
+        "currentRemainingBalance": 122147.35
+      },
+      "rows": [
+        {
+          "contractualDueDate": "2025-06-01",
+          "milestoneDescription": "1 First",
+          "principalIncludingVat": 112100,
+          "receipts": [
+            {
+              "receiptDate": "2025-06-09",
+              "receiptAmount": 116820,
+              "principalPaid": 112100,
+              "indexationPaid": 4720,
+              "interestPaid": 0,
+              "indexMonth": "אפריל 2025",
+              "indexValue": 141.25,
+              "indexChangePercent": 4.2,
+              "indexationAmount": 4720,
+              "visualStatus": "paid"
+            }
+          ],
+          "currentBalance": 0,
+          "statusLabel": "הושלם",
+          "visualStatus": "paid",
+          "statusBadge": "שולם",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2025-10-01",
+          "milestoneDescription": "2 Second",
+          "principalIncludingVat": 94400,
+          "receipts": [
+            {
+              "receiptDate": "2025-11-19",
+              "receiptAmount": 60180,
+              "principalPaid": 59000,
+              "indexationPaid": 1180,
+              "interestPaid": 0,
+              "indexMonth": "אוקטובר 2025",
+              "indexValue": 141.8,
+              "indexChangePercent": 1.3,
+              "indexationAmount": 1180,
+              "visualStatus": "paid"
+            },
+            {
+              "receiptDate": null,
+              "receiptAmount": 39547.35,
+              "principalPaid": 35400,
+              "indexationPaid": 748.95,
+              "interestPaid": 3398.4,
+              "indexMonth": "אוקטובר 2026",
+              "indexValue": 144.8,
+              "indexChangePercent": 2.12,
+              "indexationAmount": 748.95,
+              "isRemainder": true,
+              "visualStatus": "due"
+            }
+          ],
+          "currentBalance": 39547.35,
+          "statusLabel": "חלקי",
+          "visualStatus": "due",
+          "statusBadge": "פתוח",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2026-06-01",
+          "milestoneDescription": "3 Third",
+          "principalIncludingVat": 70800,
+          "receipts": [
+            {
+              "receiptDate": null,
+              "receiptAmount": null,
+              "principalPaid": null,
+              "indexationPaid": null,
+              "interestPaid": null,
+              "indexMonth": null,
+              "indexValue": null,
+              "indexChangePercent": null,
+              "indexationAmount": null,
+              "visualStatus": "future"
+            }
+          ],
+          "currentBalance": 70800,
+          "statusLabel": null,
+          "visualStatus": "future",
+          "statusBadge": "עתידי",
+          "paymentCategory": "דירה"
+        },
+        {
+          "contractualDueDate": "2026-09-01",
+          "milestoneDescription": "4 Registration",
+          "principalIncludingVat": 11800,
+          "receipts": [
+            {
+              "receiptDate": null,
+              "receiptAmount": null,
+              "principalPaid": null,
+              "indexationPaid": null,
+              "interestPaid": null,
+              "indexMonth": null,
+              "indexValue": null,
+              "indexChangePercent": null,
+              "indexationAmount": null,
+              "visualStatus": "future"
+            }
+          ],
+          "currentBalance": 11800,
+          "statusLabel": null,
+          "visualStatus": "future",
+          "statusBadge": "רישום זכויות",
+          "paymentCategory": "רישום זכויות"
+        }
+      ]
+    },
+    "filename": "Contract_77-payment-statement.pdf"
+  }
+}

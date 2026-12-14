@@ -1,7 +1,16 @@
-import { INDEX_BOARD } from '../config/config';
 import { logger } from '../logger';
 import { resolveBooleanFromVxStatus } from './mondayVxStatus';
 import { mondayQuery } from './mondayApi';
+import {
+  createIndexResolver,
+  IndexUnavailableError,
+  INDEX_SERIES_BY_TYPE,
+  logIndexResolutionFailed,
+  type IndexFailureDetails,
+  type IndexSeriesKey,
+  type ResolvedIndex,
+} from './indexResolver';
+import { CBS_INDEX_CODES } from './cbsApi';
 
 const ROUND = 2;
 
@@ -45,41 +54,6 @@ function parseBoardRelationIds(value: string | null | undefined): number[] {
   } catch {
     return [];
   }
-}
-
-/**
- * Index is published every month on the 15th for the previous month.
- * - If payment date is before the 15th: use index of two months earlier.
- * - If payment date is on or after the 15th: use index of previous month.
- */
-function getIndexPeriodForPaymentDate(paymentDate: string): string {
-  const d = new Date(paymentDate);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-
-  let targetMonth: number;
-  let targetYear: number;
-
-  if (day < 15) {
-    targetMonth = month - 2;
-    targetYear = year;
-  } else {
-    targetMonth = month - 1;
-    targetYear = year;
-  }
-
-  while (targetMonth < 1) {
-    targetMonth += 12;
-    targetYear--;
-  }
-
-  return `${String(targetMonth).padStart(2, '0')}-${targetYear}`;
-}
-
-function getPeriodSortKey(period: string): string {
-  const [mm, yyyy] = period.split('-');
-  return `${yyyy}-${mm}`;
 }
 
 function computeIndexationBalance(
@@ -157,11 +131,6 @@ const SUPPLIER_SUBITEM_COL = {
   baseIndex: 'numeric_mm2sdepm',
   updatedIndex: 'numeric_mm2sarw5',
 } as const;
-
-const INDEX_GROUP_BY_TYPE: Record<string, string> = {
-  'מדד המחירים לצרכן': 'מדד המחירים לצרכן',
-  'מדד תשומות הבניה': 'מדד תשומות הבניה',
-};
 
 interface SupplierWebhookItem {
   id: string;
@@ -483,208 +452,36 @@ async function fetchSupplierContractIndexationInfo(contractId: number): Promise<
   return { indexationType, baseIndexDate };
 }
 
-async function fetchIndexForPaymentDateByGroup(
-  paymentDate: string,
-  groupTitle: string
-): Promise<{ value: number; period: string } | null> {
-  const targetPeriod = getIndexPeriodForPaymentDate(paymentDate);
-  const col = INDEX_BOARD.columns.indexValue;
-  const allItems: Array<{
-    name: string;
-    group?: { id: string; title: string } | null;
-    column_values: Array<{ id: string; value: string }>;
-  }> = [];
-  let cursor: string | null = null;
-
-  type Page = { cursor: string | null; items: typeof allItems };
-  do {
-    const queryStr: string = cursor
-      ? `
-        query GetIndexItemsByGroupNext($cursor: String!) {
-          next_items_page(cursor: $cursor, limit: 500) {
-            cursor
-            items {
-              name
-              group { id title }
-              column_values(ids: ["${col}"]) { id value }
-            }
-          }
-        }
-      `
-      : `
-        query GetIndexItemsByGroup($boardId: ID!) {
-          boards(ids: [$boardId]) {
-            items_page(limit: 500) {
-              cursor
-              items {
-                name
-                group { id title }
-                column_values(ids: ["${col}"]) { id value }
-              }
-            }
-          }
-        }
-      `;
-
-    let page: Page | undefined;
-    if (cursor) {
-      const res: { next_items_page: Page } = await mondayQuery(queryStr, { cursor });
-      page = res.next_items_page;
-    } else {
-      const res: { boards: Array<{ items_page: Page }> } = await mondayQuery(queryStr, {
-        boardId: INDEX_BOARD.boardId,
-      });
-      page = res.boards?.[0]?.items_page;
-    }
-    cursor = page?.cursor ?? null;
-    allItems.push(...(page?.items ?? []));
-  } while (cursor);
-
-  const targetGroup = groupTitle.trim();
-  const withPeriod = allItems
-    .filter((item) => item.group?.title?.trim() === targetGroup)
-    .map((item) => {
-      const m = item.name?.trim().match(/^(\d{1,2})-(\d{4})$/);
-      if (!m) return null;
-      const [, mm, yyyy] = m;
-      const period = `${mm!.padStart(2, '0')}-${yyyy}`;
-      const cv = item.column_values.find((c) => c.id === col);
-      let value = 0;
-      if (cv?.value) {
-        try {
-          const parsed = JSON.parse(cv.value);
-          value = parseFloat(parsed.value ?? parsed) || 0;
-        } catch {
-          value = parseFloat(cv.value) || 0;
-        }
-      }
-      return { period, value };
-    })
-    .filter((x): x is NonNullable<typeof x> => x != null && x.value > 0);
-
-  let match = withPeriod.find((x) => x.period === targetPeriod);
-  let usedFallback = false;
-  if (!match) {
-    const targetKey = getPeriodSortKey(targetPeriod);
-    const availableForTarget = withPeriod
-      .filter((x) => getPeriodSortKey(x.period) <= targetKey)
-      .sort((a, b) =>
-        getPeriodSortKey(b.period).localeCompare(getPeriodSortKey(a.period))
-      );
-    match = availableForTarget[0];
-    usedFallback = true;
-  }
-  if (match) {
-    logger.info('Supplier index fetched', {
-      groupTitle: targetGroup,
-      sourceDate: paymentDate,
-      targetPeriod,
-      usedPeriod: match.period,
-      value: match.value,
-      usedFallback,
-    });
-  } else {
-    logger.warn('Supplier index not found', {
-      groupTitle: targetGroup,
-      sourceDate: paymentDate,
-      targetPeriod,
-    });
-  }
-  return match ?? null;
+/** INDEX_RESOLUTION_FAILED for a supplier flow (CBS series derived from the contract's index type). */
+function logSupplierIndexFailure(
+  operation: string,
+  paymentItemId: string,
+  contractId: number | null,
+  indexTypeLabel: string | null,
+  series: IndexSeriesKey | null,
+  details: IndexFailureDetails
+): void {
+  const seriesId =
+    series === 'CPI' ? CBS_INDEX_CODES.CONSUMER_PRICE : series === 'CONSTRUCTION_INPUT' ? CBS_INDEX_CODES.CONSTRUCTION_INPUT : null;
+  logIndexResolutionFailed({
+    operation,
+    contractItemId: contractId,
+    actualPaymentItemId: paymentItemId,
+    details: { indexType: series ?? indexTypeLabel, seriesId, ...details },
+  });
 }
 
-async function fetchLatestIndexByGroup(
-  groupTitle: string
-): Promise<{ value: number; period: string } | null> {
-  const col = INDEX_BOARD.columns.indexValue;
-  const allItems: Array<{
-    name: string;
-    group?: { id: string; title: string } | null;
-    column_values: Array<{ id: string; value: string }>;
-  }> = [];
-  let cursor: string | null = null;
-
-  type Page = { cursor: string | null; items: typeof allItems };
-  do {
-    const queryStr: string = cursor
-      ? `
-        query GetLatestIndexItemsByGroupNext($cursor: String!) {
-          next_items_page(cursor: $cursor, limit: 500) {
-            cursor
-            items {
-              name
-              group { id title }
-              column_values(ids: ["${col}"]) { id value }
-            }
-          }
-        }
-      `
-      : `
-        query GetLatestIndexItemsByGroup($boardId: ID!) {
-          boards(ids: [$boardId]) {
-            items_page(limit: 500) {
-              cursor
-              items {
-                name
-                group { id title }
-                column_values(ids: ["${col}"]) { id value }
-              }
-            }
-          }
-        }
-      `;
-
-    let page: Page | undefined;
-    if (cursor) {
-      const res: { next_items_page: Page } = await mondayQuery(queryStr, { cursor });
-      page = res.next_items_page;
-    } else {
-      const res: { boards: Array<{ items_page: Page }> } = await mondayQuery(queryStr, {
-        boardId: INDEX_BOARD.boardId,
-      });
-      page = res.boards?.[0]?.items_page;
-    }
-    cursor = page?.cursor ?? null;
-    allItems.push(...(page?.items ?? []));
-  } while (cursor);
-
-  const targetGroup = groupTitle.trim();
-  const candidates = allItems
-    .filter((item) => item.group?.title?.trim() === targetGroup)
-    .map((item) => {
-      const m = item.name?.trim().match(/^(\d{1,2})-(\d{4})$/);
-      if (!m) return null;
-      const [, mm, yyyy] = m;
-      const period = `${mm!.padStart(2, '0')}-${yyyy}`;
-      const cv = item.column_values.find((c) => c.id === col);
-      let value = 0;
-      if (cv?.value) {
-        try {
-          const parsed = JSON.parse(cv.value);
-          value = parseFloat(parsed.value ?? parsed) || 0;
-        } catch {
-          value = parseFloat(cv.value) || 0;
-        }
-      }
-      return { period, value };
-    })
-    .filter((x): x is NonNullable<typeof x> => x != null && x.value > 0)
-    .sort((a, b) =>
-      getPeriodSortKey(b.period).localeCompare(getPeriodSortKey(a.period))
-    );
-
-  const latest = candidates[0] ?? null;
-  if (!latest) {
-    logger.warn('Latest supplier index not found', { groupTitle: targetGroup });
-    return null;
-  }
-
-  logger.info('Latest supplier index fetched', {
-    groupTitle: targetGroup,
-    latestPeriod: latest.period,
-    value: latest.value,
-  });
-  return latest;
+/**
+ * Payment/latest index + base index for the contract's index type, both on the same base
+ * (one validated CBS series fetch). `current` is a payment date, or 'latest' for the newest published
+ * index (supplier calculation). Throws IndexUnavailableError when either value cannot be provided.
+ */
+function resolveSupplierIndexPair(
+  series: IndexSeriesKey,
+  current: { date: string } | 'latest',
+  baseDate: string
+): Promise<{ current: ResolvedIndex; base: ResolvedIndex }> {
+  return createIndexResolver().getComparablePair(series, current, baseDate);
 }
 
 async function updateSupplierCalculationStatus(
@@ -722,6 +519,7 @@ export async function calculateSupplierPayment(
   input: CalculateSupplierPaymentInput
 ): Promise<CalculateSupplierPaymentResult> {
   const { supplierPaymentItemId } = input;
+  let logContractId: number | null = null;
 
   try {
     const supplierItem = await fetchSupplierWebhookItem(supplierPaymentItemId);
@@ -729,6 +527,7 @@ export async function calculateSupplierPayment(
       await updateSupplierCalculationStatus(supplierPaymentItemId, 'כשל');
       return { success: false, error: 'Supplier payment item not found' };
     }
+    logContractId = supplierItem.linkedContractId;
 
     // Principal balance we want to close:
     // - Prefer numeric_mm2sqmg9 (remaining-to-pay) when it already exists
@@ -777,12 +576,15 @@ export async function calculateSupplierPayment(
       supplierItem.linkedContractId
     );
     const indexationTypeRaw = contractInfo?.indexationType ?? null;
-    const indexationTypeGroup = indexationTypeRaw
-      ? INDEX_GROUP_BY_TYPE[indexationTypeRaw]
-      : null;
+    const indexSeries = indexationTypeRaw ? INDEX_SERIES_BY_TYPE[indexationTypeRaw] ?? null : null;
     const baseIndexDate = contractInfo?.baseIndexDate ?? null;
 
-    if (!indexationTypeGroup || !baseIndexDate) {
+    if (!indexSeries || !baseIndexDate) {
+      logSupplierIndexFailure('calculateSupplierPayment', supplierItem.id, logContractId, indexationTypeRaw, indexSeries, {
+        requestedDate: baseIndexDate,
+        missing: 'base',
+        reason: 'Missing contract indexation type or base index date',
+      });
       await updateSupplierCalculationStatus(supplierItem.id, 'כשל');
       return {
         success: false,
@@ -790,15 +592,11 @@ export async function calculateSupplierPayment(
       };
     }
 
-    const [latestIndex, baseIndex] = await Promise.all([
-      fetchLatestIndexByGroup(indexationTypeGroup),
-      fetchIndexForPaymentDateByGroup(baseIndexDate, indexationTypeGroup),
-    ]);
-
-    if (!latestIndex || !baseIndex) {
-      await updateSupplierCalculationStatus(supplierItem.id, 'כשל');
-      return { success: false, error: 'Could not resolve index values' };
-    }
+    const { current: latestIndex, base: baseIndex } = await resolveSupplierIndexPair(
+      indexSeries,
+      'latest',
+      baseIndexDate
+    );
 
     const ratio = latestIndex.value / baseIndex.value;
     // applySupplierPayment computes:
@@ -860,6 +658,12 @@ export async function calculateSupplierPayment(
       totalPayment,
     };
   } catch (err) {
+    if (err instanceof IndexUnavailableError) {
+      logIndexResolutionFailed(
+        { operation: 'calculateSupplierPayment', contractItemId: logContractId, actualPaymentItemId: supplierPaymentItemId },
+        err
+      );
+    }
     logger.warn('Failed to calculate supplier payment', {
       supplierPaymentItemId,
       err,
@@ -883,6 +687,7 @@ export async function applySupplierPayment(
   input: ApplySupplierPaymentInput
 ): Promise<ApplySupplierPaymentResult> {
   const { supplierPaymentItemId } = input;
+  let logContractId: number | null = null;
 
   try {
     const supplierItem = await fetchSupplierWebhookItem(supplierPaymentItemId);
@@ -890,6 +695,7 @@ export async function applySupplierPayment(
       await updateSupplierSourceItemStatus(supplierPaymentItemId, 'כשל');
       return { success: false, error: 'Supplier payment item not found' };
     }
+    logContractId = supplierItem.linkedContractId;
 
     if (!supplierItem.paymentDate) {
       await updateSupplierSourceItemStatus(supplierItem.id, 'כשל');
@@ -905,73 +711,71 @@ export async function applySupplierPayment(
       ? supplierItem.contractualPayment
       : supplierItem.remainingToPay;
     let indexedPayment = 0;
-    let currentIndex: { value: number; period: string } | null = null;
-    let baseIndex: { value: number; period: string } | null = null;
-    let indexationTypeGroup: string | null = null;
-    let indexationTypeRaw: string | null = null;
-    let baseIndexDate: string | null = null;
+    let currentIndex: ResolvedIndex | null = null;
+    let baseIndex: ResolvedIndex | null = null;
 
-    if (!supplierItem.linkedContractId) {
-      if (supplierItem.shouldApplyIndexation) {
+    // Indices are retrieved only when indexation is applied (status V): a non-indexed payment makes no CBS
+    // request and leaves the subitem's index columns empty.
+    if (supplierItem.shouldApplyIndexation) {
+      if (!supplierItem.linkedContractId) {
+        logSupplierIndexFailure('applySupplierPayment', supplierItem.id, null, null, null, {
+          requestedDate: supplierItem.paymentDate,
+          missing: 'both',
+          reason: 'Missing linked supplier contract for indexation',
+        });
         await updateSupplierSourceItemStatus(supplierItem.id, 'כשל');
         return { success: false, error: 'Missing linked supplier contract for indexation' };
       }
-      logger.warn('Supplier payment without contract link (index context unavailable)', {
-        supplierPaymentItemId,
-      });
-    } else {
+
       const contractInfo = await fetchSupplierContractIndexationInfo(
         supplierItem.linkedContractId
       );
-      indexationTypeRaw = contractInfo?.indexationType ?? null;
-      indexationTypeGroup = indexationTypeRaw
-        ? INDEX_GROUP_BY_TYPE[indexationTypeRaw]
-        : null;
-      baseIndexDate = contractInfo?.baseIndexDate ?? null;
+      const indexationTypeRaw = contractInfo?.indexationType ?? null;
+      const indexSeries = indexationTypeRaw ? INDEX_SERIES_BY_TYPE[indexationTypeRaw] ?? null : null;
+      const baseIndexDate = contractInfo?.baseIndexDate ?? null;
 
-      if (indexationTypeGroup && baseIndexDate) {
-        [currentIndex, baseIndex] = await Promise.all([
-          fetchIndexForPaymentDateByGroup(supplierItem.paymentDate, indexationTypeGroup),
-          fetchIndexForPaymentDateByGroup(baseIndexDate, indexationTypeGroup),
-        ]);
+      if (!indexSeries || !baseIndexDate) {
+        logSupplierIndexFailure('applySupplierPayment', supplierItem.id, logContractId, indexationTypeRaw, indexSeries, {
+          requestedDate: baseIndexDate,
+          missing: 'base',
+          reason: 'Missing contract indexation type or base index date',
+        });
+        await updateSupplierSourceItemStatus(supplierItem.id, 'כשל');
+        return {
+          success: false,
+          error: 'Missing contract indexation type or base index date',
+        };
       }
+
+      // Throws IndexUnavailableError (handled below: failure status, no subitem) if either value is unavailable.
+      ({ current: currentIndex, base: baseIndex } = await resolveSupplierIndexPair(
+        indexSeries,
+        { date: supplierItem.paymentDate },
+        baseIndexDate
+      ));
 
       logger.info('Supplier indexation context', {
-        shouldApplyIndexation: supplierItem.shouldApplyIndexation,
+        shouldApplyIndexation: true,
         indexTypeRaw: indexationTypeRaw,
-        indexTypeGroup: indexationTypeGroup,
+        indexSeries,
         baseIndexDate,
         updatedIndexDate: supplierItem.paymentDate,
-        baseIndexPeriod: baseIndex?.period ?? null,
-        updatedIndexPeriod: currentIndex?.period ?? null,
-        baseIndexValue: baseIndex?.value ?? null,
-        updatedIndexValue: currentIndex?.value ?? null,
+        baseIndexPeriod: baseIndex.period,
+        updatedIndexPeriod: currentIndex.period,
+        baseIndexValue: baseIndex.value,
+        updatedIndexValue: currentIndex.value,
       });
 
-      if (supplierItem.shouldApplyIndexation) {
-        if (!indexationTypeGroup || !baseIndexDate) {
-          await updateSupplierSourceItemStatus(supplierItem.id, 'כשל');
-          return {
-            success: false,
-            error: 'Missing contract indexation type or base index date',
-          };
-        }
-        if (!currentIndex || !baseIndex) {
-          await updateSupplierSourceItemStatus(supplierItem.id, 'כשל');
-          return { success: false, error: 'Could not resolve index values' };
-        }
-
-        indexedPayment = computeIndexationBalance(
-          actualPaymentForSubitem,
-          currentIndex.value,
-          baseIndex.value
-        );
-      } else {
-        logger.info('Supplier indexation skipped by status', {
-          indexStatusExpected: 'V',
-          paymentIndexationApplied: false,
-        });
-      }
+      indexedPayment = computeIndexationBalance(
+        actualPaymentForSubitem,
+        currentIndex.value,
+        baseIndex.value
+      );
+    } else {
+      logger.info('Supplier indexation skipped by status', {
+        indexStatusExpected: 'V',
+        paymentIndexationApplied: false,
+      });
     }
 
     const principalPayment = round(Math.max(actualPaymentForSubitem - indexedPayment, 0));
@@ -985,17 +789,17 @@ export async function applySupplierPayment(
       updatedRemainingToPay,
     });
 
-    const subitemId = await createSubitem(
-      supplierItem.id,
-      supplierItem.paymentDate,
-      {
-        [SUPPLIER_SUBITEM_COL.actualPayment]: String(actualPaymentForSubitem),
-        [SUPPLIER_SUBITEM_COL.indexedPayment]: String(round(indexedPayment)),
-        [SUPPLIER_SUBITEM_COL.principalPayment]: String(round(principalPayment)),
-        [SUPPLIER_SUBITEM_COL.baseIndex]: String(round(baseIndex?.value ?? 0)),
-        [SUPPLIER_SUBITEM_COL.updatedIndex]: String(round(currentIndex?.value ?? 0)),
-      }
-    );
+    const subitemColumns: Record<string, unknown> = {
+      [SUPPLIER_SUBITEM_COL.actualPayment]: String(actualPaymentForSubitem),
+      [SUPPLIER_SUBITEM_COL.indexedPayment]: String(round(indexedPayment)),
+      [SUPPLIER_SUBITEM_COL.principalPayment]: String(round(principalPayment)),
+    };
+    // Index columns are written only when an index was used; otherwise they stay empty (never invented).
+    if (baseIndex && currentIndex) {
+      subitemColumns[SUPPLIER_SUBITEM_COL.baseIndex] = String(round(baseIndex.value));
+      subitemColumns[SUPPLIER_SUBITEM_COL.updatedIndex] = String(round(currentIndex.value));
+    }
+    const subitemId = await createSubitem(supplierItem.id, supplierItem.paymentDate, subitemColumns);
 
     await updateSupplierSourceItemStatus(
       supplierItem.id,
@@ -1011,6 +815,12 @@ export async function applySupplierPayment(
       indexedPayment,
     };
   } catch (err) {
+    if (err instanceof IndexUnavailableError) {
+      logIndexResolutionFailed(
+        { operation: 'applySupplierPayment', contractItemId: logContractId, actualPaymentItemId: supplierPaymentItemId },
+        err
+      );
+    }
     logger.warn('Failed to apply supplier payment', {
       supplierPaymentItemId,
       err,

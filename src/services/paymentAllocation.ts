@@ -19,8 +19,14 @@ import {
   ACTUAL_PAYMENTS,
   CONTRACTUAL_PAYMENTS,
   CONTRACTS_BOARD,
-  INDEX_BOARD,
 } from '../config/config';
+import {
+  createIndexResolver,
+  IndexUnavailableError,
+  constructionIndexUnavailable,
+  logIndexResolutionFailed,
+  type IndexResolver,
+} from './indexResolver';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -85,10 +91,15 @@ export interface BalancesBeforePayment {
   interestLateDays: number;
   /** (Current index / previous index − 1) × 100; 0 if not index-linked. */
   indexChangePercent: number;
-  /** Index for payment date (same as Current_Index in indexation formula). */
-  currentIndexValue: number;
-  /** Previous index in the ratio (contract base or index at prior payment date). */
-  indexationBaseIndex: number;
+  /**
+   * Index for payment date (same as Current_Index in indexation formula).
+   * Null when no index was needed (not index-linked, or the line is already settled): the subitem column stays empty.
+   */
+  currentIndexValue: number | null;
+  /** Previous index in the ratio (contract base). Null when no index was needed — column stays empty. */
+  indexationBaseIndex: number | null;
+  /** Actual CBS period (MM-YYYY) behind currentIndexValue (may be earlier than requested if unpublished). Null with it. */
+  currentIndexPeriod: string | null;
 }
 
 export interface SubitemPayload {
@@ -541,157 +552,60 @@ export async function findMatchingContractualItems(
   return filtered;
 }
 
-// ─── Index period for payment date ───────────────────────────────────────────
-/**
- * Index is published every month on the 15th for the previous month.
- * - If payment date is before the 15th: use index of two months earlier.
- * - If payment date is on or after the 15th: use index of previous month.
- * Returns period as "MM-YYYY" to match Indices board item names.
- * (Exact period may be missing on the board — see fetchIndexForPaymentDate fallback.)
- */
-function getIndexPeriodForPaymentDate(paymentDate: string): string {
-  const d = new Date(paymentDate);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1; // 1-12
-  const day = d.getDate();
-
-  let targetMonth: number;
-  let targetYear: number;
-
-  if (day < 15) {
-    targetMonth = month - 2;
-    targetYear = year;
-  } else {
-    targetMonth = month - 1;
-    targetYear = year;
-  }
-
-  while (targetMonth < 1) {
-    targetMonth += 12;
-    targetYear--;
-  }
-
-  return `${String(targetMonth).padStart(2, '0')}-${targetYear}`;
-}
-
-/** Convert "MM-YYYY" to "YYYY-MM" for chronological comparison */
-function getPeriodSortKey(period: string): string {
-  const [mm, yyyy] = period.split('-');
-  return `${yyyy}-${mm}`;
-}
-
-// ─── Fetch index from Monday Indices board for payment date ──────────────────
-/**
- * Used for both Current_Index and Previous_Index (when from previous subitem).
- * Item name format: "01-2026" (MM-YYYY).
- *
- * Target period: previous month, or 2 months earlier if payment before 15th (index published on 15th).
- * If that month is not on the board yet (e.g. April 15 → target March, March row missing), uses the
- * most recent published period at or before the target (e.g. February).
- */
-export async function fetchIndexForPaymentDate(
-  paymentDate: string
-): Promise<{ value: number; period: string } | null> {
-  const targetPeriod = getIndexPeriodForPaymentDate(paymentDate);
-  const col = INDEX_BOARD.columns.indexValue;
-  const allItems: Array<{ name: string; column_values: Array<{ id: string; value: string }> }> = [];
-  let cursor: string | null = null;
-
-  type Page = { cursor: string | null; items: typeof allItems };
-
-  do {
-    const queryStr: string = cursor
-      ? `
-        query GetIndexItemsNext($cursor: String!) {
-          next_items_page(cursor: $cursor, limit: 500) {
-            cursor
-            items { name column_values(ids: ["${col}"]) { id value } }
-          }
-        }
-      `
-      : `
-        query GetIndexItems($boardId: ID!) {
-          boards(ids: [$boardId]) {
-            items_page(limit: 500) {
-              cursor
-              items { name column_values(ids: ["${col}"]) { id value } }
-            }
-          }
-        }
-      `;
-
-    let page: Page | undefined;
-    if (cursor) {
-      const res: { next_items_page: Page } = await mondayQuery(queryStr, { cursor });
-      page = res.next_items_page;
-    } else {
-      const res: { boards: Array<{ items_page: Page }> } = await mondayQuery(queryStr, { boardId: INDEX_BOARD.boardId });
-      page = res.boards?.[0]?.items_page;
-    }
-    cursor = page?.cursor ?? null;
-    allItems.push(...(page?.items ?? []));
-  } while (cursor);
-
-  const withPeriod = allItems
-    .map((item) => {
-      const m = item.name?.trim().match(/^(\d{1,2})-(\d{4})$/);
-      if (!m) return null;
-      const [, mm, yyyy] = m;
-      const period = `${mm!.padStart(2, '0')}-${yyyy}`;
-      const cv = item.column_values.find((c) => c.id === col);
-      let value = 0;
-      if (cv?.value) {
-        try {
-          const parsed = JSON.parse(cv.value);
-          value = parseFloat(parsed.value ?? parsed) || 0;
-        } catch {
-          value = parseFloat(cv.value) || 0;
-        }
-      }
-      return { period, value };
-    })
-    .filter((x): x is NonNullable<typeof x> => x != null && x.value > 0);
-
-  let match = withPeriod.find((x) => x.period === targetPeriod);
-
-  if (!match) {
-    // Target period not yet published - use most recent available index <= target (go back month by month)
-    const targetKey = getPeriodSortKey(targetPeriod);
-    const availableForTarget = withPeriod
-      .filter((x) => getPeriodSortKey(x.period) <= targetKey)
-      .sort((a, b) => getPeriodSortKey(b.period).localeCompare(getPeriodSortKey(a.period)));
-    match = availableForTarget[0];
-  }
-
-  if (!match) {
-    logger.warn('No index found for payment date', { paymentDate, targetPeriod, availablePeriods: withPeriod.map((x) => x.period) });
-    return null;
-  }
-
-  return { value: match.value, period: match.period };
-}
-
 // ─── Fetch contract details (interest rate, base index) ──────────────────────
 
 export interface ContractDetails {
   interestRatePercent: number;
-  baseIndex: number;
-  /** Date used for base index (from contract). Null when using numeric column. */
+  /** Contract base index DATE (takes precedence over the numeric base). Resolved from CBS only when needed. */
   baseIndexDate: string | null;
-  /** Index period (MM-YYYY) from Indices board. Null when using numeric column. */
-  baseIndexPeriod: string | null;
+  /** Explicitly configured, valid numeric base index (> 0). Null when absent or invalid. Never defaulted. */
+  numericBaseIndex: number | null;
+  /** Why no usable base index is configured (only meaningful when baseIndexDate is null). */
+  baseIndexIssue: string | null;
+  /** Persisted resolved base index (numeric_mma0ssdh). Valid value takes precedence over everything else. */
+  persistedBaseIndex: number | null;
+  /** Set when the persisted column holds a non-empty but invalid value (fails when a base index is required). */
+  persistedBaseIndexIssue: string | null;
 }
 
+type ConfiguredBaseIndex =
+  | { state: 'missing' }
+  | { state: 'invalid'; raw: string }
+  | { state: 'ok'; value: number };
+
+/** Numeric base index column: absent/blank = not configured; must otherwise be a finite number > 0. */
+function parseConfiguredBaseIndex(raw: string | null | undefined): ConfiguredBaseIndex {
+  if (raw == null || raw.trim() === '') return { state: 'missing' };
+  let v: unknown = raw;
+  try {
+    const parsed = JSON.parse(raw);
+    v = parsed !== null && typeof parsed === 'object' ? (parsed as { value?: unknown }).value : parsed;
+  } catch {
+    // not JSON — use the raw text
+  }
+  if (v == null || (typeof v === 'string' && v.trim() === '')) return { state: 'missing' };
+  const n = typeof v === 'number' ? v : Number(String(v).trim());
+  return Number.isFinite(n) && n > 0 ? { state: 'ok', value: n } : { state: 'invalid', raw: String(v) };
+}
+
+function persistedIssue(p: ConfiguredBaseIndex): string | null {
+  return p.state === 'invalid'
+    ? `The contract's resolved base index (${CONTRACTS_BOARD.columns.resolvedBaseIndex}) "${p.raw}" is not a positive number`
+    : null;
+}
+
+/** Reads the contract's interest rate and base-index configuration from monday. Makes no CBS request. */
 export async function fetchContractDetails(contractId: number): Promise<ContractDetails | null> {
   const irCol = CONTRACTS_BOARD.columns.interestRatePercent;
   const biCol = CONTRACTS_BOARD.columns.baseIndex;
   const bidCol = CONTRACTS_BOARD.columns.baseIndexDate;
+  const rbCol = CONTRACTS_BOARD.columns.resolvedBaseIndex;
 
   const query = `
     query GetContract($itemId: ID!) {
       items(ids: [$itemId]) {
         id
-        column_values(ids: ["${irCol}", "${biCol}", "${bidCol}"]) {
+        column_values(ids: ["${irCol}", "${biCol}", "${bidCol}", "${rbCol}"]) {
           id
           value
         }
@@ -710,18 +624,24 @@ export async function fetchContractDetails(contractId: number): Promise<Contract
   }
 
   let interestRatePercent = 0;
-  let baseIndex = 100;
+  let numericBase: ConfiguredBaseIndex = { state: 'missing' };
+  let persistedBase: ConfiguredBaseIndex = { state: 'missing' };
   let baseIndexDateIso: string | null = null;
 
   for (const cv of item.column_values) {
+    if (cv.id === biCol) {
+      numericBase = parseConfiguredBaseIndex(cv.value);
+      continue;
+    }
+    if (cv.id === rbCol) {
+      persistedBase = parseConfiguredBaseIndex(cv.value);
+      continue;
+    }
     try {
       const parsed = JSON.parse(cv.value || '{}');
       if (cv.id === irCol) {
         const val = parseFloat(parsed.value ?? parsed) || 0;
         interestRatePercent = val;
-      } else if (cv.id === biCol) {
-        const val = parseFloat(parsed.value ?? parsed) || 0;
-        baseIndex = val > 0 ? val : 100;
       } else if (cv.id === bidCol && parsed.date) {
         baseIndexDateIso = String(parsed.date).slice(0, 10);
       }
@@ -729,29 +649,86 @@ export async function fetchContractDetails(contractId: number): Promise<Contract
       if (cv.id === irCol) {
         const val = parseFloat(cv.value ?? '') || 0;
         interestRatePercent = val;
-      } else if (cv.id === biCol) {
-        const val = parseFloat(cv.value ?? '') || 0;
-        baseIndex = val > 0 ? val : 100;
       }
     }
   }
 
-  let baseIndexPeriod: string | null = null;
-  if (baseIndexDateIso) {
-    const indexResult = await fetchIndexForPaymentDate(baseIndexDateIso);
-    if (indexResult) {
-      baseIndex = indexResult.value;
-      baseIndexPeriod = indexResult.period;
-    } else {
-      logger.warn('Could not fetch base index from Indices board for date, using fallback', {
-        contractId,
-        baseIndexDate: baseIndexDateIso,
-        fallbackBaseIndex: baseIndex,
-      });
-    }
-  }
+  const baseIndexIssue =
+    baseIndexDateIso || numericBase.state === 'ok'
+      ? null
+      : numericBase.state === 'invalid'
+        ? `The contract base index "${numericBase.raw}" is not a positive number and no base index date is set`
+        : 'The contract has neither a base index date nor a numeric base index';
 
-  return { interestRatePercent, baseIndex, baseIndexDate: baseIndexDateIso, baseIndexPeriod };
+  return {
+    interestRatePercent,
+    baseIndexDate: baseIndexDateIso,
+    numericBaseIndex: numericBase.state === 'ok' ? numericBase.value : null,
+    baseIndexIssue,
+    persistedBaseIndex: persistedBase.state === 'ok' ? persistedBase.value : null,
+    persistedBaseIndexIssue: persistedIssue(persistedBase),
+  };
+}
+
+/**
+ * The contract base index, only when it is actually needed. Precedence:
+ *  1. the persisted resolved base index (numeric_mma0ssdh) — used as-is, no CBS request; an invalid value stops
+ *     the operation (never silently replaced);
+ *  2. the base index date (resolved from CBS — a failure stops the operation, no numeric fallback);
+ *  3. the explicitly configured numeric base (no CBS request).
+ * Never defaulted. `source` tells the caller whether the value is new and should be persisted.
+ */
+export async function resolveBaseIndex(
+  details: ContractDetails | null,
+  resolver: IndexResolver
+): Promise<{ value: number; period: string | null; source: 'persisted' | 'date' | 'numeric' }> {
+  if (!details) {
+    throw constructionIndexUnavailable('base', null, 'Contract not found: its base index cannot be determined');
+  }
+  if (details.persistedBaseIndexIssue) {
+    throw constructionIndexUnavailable('base', null, details.persistedBaseIndexIssue);
+  }
+  if (details.persistedBaseIndex !== null) {
+    return { value: details.persistedBaseIndex, period: null, source: 'persisted' };
+  }
+  if (details.baseIndexDate) {
+    const r = await resolver.getConstructionIndexForDate(details.baseIndexDate, 'base');
+    return { value: r.value, period: r.period, source: 'date' };
+  }
+  if (details.numericBaseIndex !== null) return { value: details.numericBaseIndex, period: null, source: 'numeric' };
+  throw constructionIndexUnavailable('base', null, details.baseIndexIssue ?? 'The contract base index is not available');
+}
+
+export interface IndexValues {
+  currentIndex: number;
+  currentIndexPeriod: string;
+  baseIndex: number;
+  baseIndexPeriod: string | null;
+  baseIndexSource: 'persisted' | 'date' | 'numeric';
+}
+
+/** Lazily resolves the base + current index; the first call fetches (at most one CBS series request), later calls reuse. */
+export type IndexValuesProvider = () => Promise<IndexValues>;
+
+export function createIndexValuesProvider(options: {
+  contractDetails: ContractDetails | null;
+  /** Effective index date: payment date / index override (settlement) or today (statement). */
+  paymentDate: string;
+  resolver: IndexResolver;
+}): IndexValuesProvider {
+  let cached: Promise<IndexValues> | null = null;
+  return () =>
+    (cached ??= (async () => {
+      const base = await resolveBaseIndex(options.contractDetails, options.resolver);
+      const current = await options.resolver.getConstructionIndexForDate(options.paymentDate, 'current');
+      return {
+        currentIndex: current.value,
+        currentIndexPeriod: current.period,
+        baseIndex: base.value,
+        baseIndexPeriod: base.period,
+        baseIndexSource: base.source,
+      };
+    })());
 }
 
 // ─── Get previous subitem (the one before the next we create) ────────────────
@@ -939,8 +916,8 @@ export async function computeBalancesBeforePayment(
   /** Amount available to allocate to this contractual item (pre-VAT). Used as base for interest+indexation. */
   actualPaymentAmountForThisItem: number,
   contractDetails: ContractDetails | null,
-  currentIndex: number,
-  currentIndexPeriod: string
+  /** Called only when this line actually needs the indices (index-linked and not already settled). */
+  getIndexValues: IndexValuesProvider
 ): Promise<{ balances: BalancesBeforePayment; remaining: RemainingBalances }> {
   const previous = await getPreviousSubitemBalances(
     parentItemId,
@@ -960,6 +937,7 @@ export async function computeBalancesBeforePayment(
       indexChangePercent: 0,
       currentIndexValue: 0,
       indexationBaseIndex: 0,
+      currentIndexPeriod: null,
     };
     const remaining: RemainingBalances = {
       principal: remainingPrincipalBefore,
@@ -970,10 +948,6 @@ export async function computeBalancesBeforePayment(
   }
 
   const interestRatePercent = contractDetails?.interestRatePercent ?? 0;
-  const contractBaseIndex = contractDetails?.baseIndex ?? 100;
-
-  const previousIndex = contractBaseIndex;
-  const baseIndexPeriod: string | null = contractDetails?.baseIndexPeriod ?? null;
 
   const paymentBaseAmount = round(
     Math.min(
@@ -981,6 +955,19 @@ export async function computeBalancesBeforePayment(
       Math.max(remainingPrincipalBefore, 0)
     )
   );
+
+  // Indices are retrieved lazily: only index-linked (V) lines need them, and a line that is already
+  // settled (nothing to allocate — the settlement loop skips it) needs none. A missing/unavailable index
+  // throws (IndexUnavailableError) before anything is written; it is never defaulted.
+  const indexLinked = contractualItem.indexLinkedStatus !== 'X';
+  const alreadySettled =
+    paymentBaseAmount === 0 &&
+    round(remainingPrincipalBefore + previous.remainingInterest + previous.remainingIndexation) === 0;
+  const indexValues: IndexValues | null = indexLinked && !alreadySettled ? await getIndexValues() : null;
+  const currentIndex = indexValues?.currentIndex ?? null;
+  const previousIndex = indexValues?.baseIndex ?? null;
+  const currentIndexPeriod = indexValues?.currentIndexPeriod ?? 'N/A';
+  const baseIndexPeriod: string | null = indexValues?.baseIndexPeriod ?? null;
 
   const dueForLateDays = contractualItem.contractualDueDate;
 
@@ -1011,7 +998,7 @@ export async function computeBalancesBeforePayment(
     ? previous.previousSubitemPaymentDate
     : contractDetails?.baseIndexDate ?? 'numeric column';
 
-  if (contractualItem.indexLinkedStatus !== "X") {
+  if (indexValues) {
     logger.info('Payment', {
       paymentDate,
       currentIndexPeriod,
@@ -1020,9 +1007,9 @@ export async function computeBalancesBeforePayment(
     });
   }
 
-  if (contractualItem.indexLinkedStatus === "X") {
+  if (!indexLinked) {
     // indexation skipped
-  } else {
+  } else if (indexValues && currentIndex !== null && previousIndex !== null) {
     calculatedIndexation = computeIndexationBalance(
       paymentBaseAmount,
       currentIndex,
@@ -1032,6 +1019,9 @@ export async function computeBalancesBeforePayment(
     if (previousIndex > 0) {
       indexChangePercent = round((currentIndex / previousIndex - 1) * 100);
     }
+  } else {
+    // already settled: nothing accrues, nothing is allocated
+    remainingIndexationBefore = round(previous.remainingIndexation);
   }
 
   const balances: BalancesBeforePayment = {
@@ -1042,6 +1032,7 @@ export async function computeBalancesBeforePayment(
     indexChangePercent,
     currentIndexValue: currentIndex,
     indexationBaseIndex: previousIndex,
+    currentIndexPeriod: indexValues?.currentIndexPeriod ?? null,
   };
 
   const remaining: RemainingBalances = {
@@ -1131,7 +1122,7 @@ export function createSubitemPayload(
     allocation.interestPaid + allocation.indexationPaid + allocation.principalPaid;
   const remainingPaymentAfterVat = round(paidThisLinePreVat * vatGrossMultiplier(vatPercent));
   const splitPaymentAfterVat = round(paidThisLinePreVat * vatGrossMultiplier(vatPercent));
-  // Monday API: numerics/text as plain strings; status/color needs a JSON object in the outer column_values (same pattern as date columns in indexBoard).
+  // Monday API: numerics/text as plain strings; status/color needs a JSON object in the outer column_values .
   const columnValues: Record<string, unknown> = {
     [sub.actualPaymentName]: actualPaymentName || '',
     [sub.actualPaymentItemId]: actualPaymentItemId || '',
@@ -1147,14 +1138,23 @@ export function createSubitemPayload(
     [sub.principalPayment]: String(allocation.principalPaid),
     [sub.interestLateDays]: String(balancesBefore.interestLateDays),
     [sub.indexChangePercent]: String(balancesBefore.indexChangePercent),
-    [sub.currentIndexValue]: String(round(balancesBefore.currentIndexValue)),
-    [sub.indexationBaseIndex]: String(round(balancesBefore.indexationBaseIndex)),
     [sub.remainingInterest]: String(allocation.remainingInterest),
     [sub.remainingIndexLinkage]: String(allocation.remainingIndexation),
     [sub.remainingPrincipal]: String(allocation.remainingPrincipal),
     [sub.vatPercent]: String(round(vatPercent)),
     [sub.remainingPaymentAfterVat]: String(remainingPaymentAfterVat),
   };
+  // Index columns are written only when an index was actually used; otherwise they stay empty (never invented).
+  if (balancesBefore.currentIndexValue !== null) {
+    columnValues[sub.currentIndexValue] = String(round(balancesBefore.currentIndexValue));
+  }
+  if (balancesBefore.indexationBaseIndex !== null) {
+    columnValues[sub.indexationBaseIndex] = String(round(balancesBefore.indexationBaseIndex));
+  }
+  // The index period actually used (MM-YYYY, from the resolver — may be earlier than the requested one).
+  if (balancesBefore.currentIndexValue !== null && balancesBefore.currentIndexPeriod !== null) {
+    columnValues[sub.currentIndexPeriod] = balancesBefore.currentIndexPeriod;
+  }
   if (overpaymentAfterVat > 0) {
     columnValues[sub.overpaymentAfterVat] = String(overpaymentAfterVat);
   }
@@ -1243,6 +1243,76 @@ async function updateContractualPaymentStatus(
   });
 }
 
+// ─── Persisting the resolved base index on the contract ──────────────────────
+
+/** A settlement line that actually used an index (apartment, index-linked, not skipped). */
+function usedIndex(p: { contractualItem: ContractualPaymentItem; balances: BalancesBeforePayment }): boolean {
+  return (
+    p.contractualItem.paymentCategory !== 'רישום זכויות' &&
+    p.balances.indexationBaseIndex !== null &&
+    p.balances.currentIndexValue !== null
+  );
+}
+
+/** Re-reads the persisted base index column (used by the pre-write conflict check). */
+async function fetchPersistedBaseIndex(contractId: number): Promise<ConfiguredBaseIndex> {
+  const col = CONTRACTS_BOARD.columns.resolvedBaseIndex;
+  const query = `
+    query GetContractBaseIndex($itemId: ID!) {
+      items(ids: [$itemId]) {
+        column_values(ids: ["${col}"]) {
+          id
+          value
+        }
+      }
+    }
+  `;
+  const data = await mondayQuery<{ items: Array<{ column_values: Array<{ id: string; value: string | null }> }> }>(query, {
+    itemId: contractId,
+  });
+  const cv = data.items?.[0]?.column_values?.find((c) => c.id === col);
+  return parseConfiguredBaseIndex(cv?.value);
+}
+
+/** Writes the exact resolved base index to the contract (numeric_mma0ssdh). Never rounds. */
+async function persistContractBaseIndex(contractId: number, baseIndex: number): Promise<void> {
+  const mutation = `
+    mutation PersistContractBaseIndex($itemId: ID!, $boardId: ID!, $columnValues: JSON!) {
+      change_multiple_column_values(item_id: $itemId, board_id: $boardId, column_values: $columnValues) {
+        id
+      }
+    }
+  `;
+  await mondayQuery(mutation, {
+    itemId: contractId,
+    boardId: parseInt(CONTRACTS_BOARD.boardId, 10),
+    columnValues: JSON.stringify({ [CONTRACTS_BOARD.columns.resolvedBaseIndex]: String(baseIndex) }),
+  });
+}
+
+/** One structured single-line log, e.g. BASE_INDEX_CONFLICT {"operation":…}. */
+function logBaseIndexEvent(
+  event: 'BASE_INDEX_CONFLICT' | 'BASE_INDEX_PERSIST_FAILED',
+  fields: {
+    contractItemId: number;
+    actualPaymentItemId: string;
+    resolvedBaseIndex: number;
+    storedBaseIndex?: string | number | null;
+    reason: string;
+  }
+): void {
+  logger.warn(
+    `${event} ${JSON.stringify({
+      operation: 'applyPayment',
+      contractItemId: fields.contractItemId,
+      actualPaymentItemId: fields.actualPaymentItemId,
+      resolvedBaseIndex: fields.resolvedBaseIndex,
+      storedBaseIndex: fields.storedBaseIndex ?? null,
+      reason: fields.reason.replace(/\s+/g, ' ').trim(),
+    })}`
+  );
+}
+
 // ─── Main orchestration: apply payment from webhook ──────────────────────────
 
 export interface ApplyPaymentInput {
@@ -1289,15 +1359,11 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
 
   const isRegistrationPayment = actualPayment.paymentCategory === 'רישום זכויות';
 
-  const [contractDetails, indexResult] = await Promise.all([
-    isRegistrationPayment ? Promise.resolve(null) : fetchContractDetails(contractId),
-    isRegistrationPayment ? Promise.resolve(null) : fetchIndexForPaymentDate(paymentDate),
-  ]);
-
-  const currentIndex = indexResult?.value ?? 100;
-  if (!isRegistrationPayment && !indexResult) {
-    logger.warn('No index from Monday board, using 100 for indexation');
-  }
+  // No index is fetched up front. The indices are resolved lazily (and once — the resolver reuses the CBS
+  // series), only when an index-linked contractual payment that actually takes part in the allocation needs them.
+  const indexResolver = createIndexResolver();
+  const contractDetails = isRegistrationPayment ? null : await fetchContractDetails(contractId);
+  const getIndexValues = createIndexValuesProvider({ contractDetails, paymentDate, resolver: indexResolver });
 
   let remainingToAllocate = round(actualPayment.receiptAmountBeforeVat);
 
@@ -1311,39 +1377,78 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
   /** True when the loop stopped on an unsuccessful allocation while items may still be open. */
   let stoppedWithOpenItems = false;
 
-  for (const item of contractualItems) {
-    if (remainingToAllocate <= 0) break;
+  // Every allocation (and every index it needs) is computed before the first write, so an index failure
+  // leaves nothing partially settled.
+  try {
+    for (const item of contractualItems) {
+      if (remainingToAllocate <= 0) break;
 
-    const { balances, remaining } = await computeBalancesBeforePayment(
-      item.id,
-      item,
-      paymentDate,
-      receiptDateForLateDays,
-      remainingToAllocate,
-      contractDetails,
-      currentIndex,
-      indexResult?.period ?? 'N/A'
-    );
+      const { balances, remaining } = await computeBalancesBeforePayment(
+        item.id,
+        item,
+        paymentDate,
+        receiptDateForLateDays,
+        remainingToAllocate,
+        contractDetails,
+        getIndexValues
+      );
 
-    const totalRemaining = round(remaining.principal + remaining.interest + remaining.indexation);
+      const totalRemaining = round(remaining.principal + remaining.interest + remaining.indexation);
 
-    if (totalRemaining === 0) continue;
-    if (totalRemaining < 0 && remainingToAllocate <= 0) continue;
+      if (totalRemaining === 0) continue;
+      if (totalRemaining < 0 && remainingToAllocate <= 0) continue;
 
-    const allocation = allocatePayment(remainingToAllocate, remaining);
-    if (allocation.amountUsed <= 0) {
-      stoppedWithOpenItems = true;
-      break;
+      const allocation = allocatePayment(remainingToAllocate, remaining);
+      if (allocation.amountUsed <= 0) {
+        stoppedWithOpenItems = true;
+        break;
+      }
+
+      pending.push({
+        parentItemId: item.id,
+        contractualItem: item,
+        allocation,
+        balances,
+      });
+
+      remainingToAllocate = round(remainingToAllocate - allocation.amountUsed);
     }
+  } catch (err) {
+    // A required index is missing/invalid/unavailable — stop before any subitem or status write.
+    if (err instanceof IndexUnavailableError) {
+      logIndexResolutionFailed({ operation: 'applyPayment', contractItemId: contractId, actualPaymentItemId }, err);
+      return { success: false, subitemsCreated: 0, error: `Required index unavailable: ${err.message}` };
+    }
+    throw err;
+  }
 
-    pending.push({
-      parentItemId: item.id,
-      contractualItem: item,
-      allocation,
-      balances,
-    });
-
-    remainingToAllocate = round(remainingToAllocate - allocation.amountUsed);
+  // First indexed settlement with an empty persisted base index: the freshly resolved value will be persisted
+  // after the first indexed subitem exists. Pre-write conflict check (monday has no atomic compare-and-set):
+  // re-read the column once; a concurrently stored value that differs aborts the settlement before any write.
+  let baseIndexToPersist: number | null = null;
+  if (pending.some(usedIndex)) {
+    const resolved = await getIndexValues(); // memoized by the loop above — no new request
+    if (resolved.baseIndexSource !== 'persisted') {
+      const stored = await fetchPersistedBaseIndex(contractId);
+      if (stored.state === 'missing') {
+        baseIndexToPersist = resolved.baseIndex;
+      } else if (!(stored.state === 'ok' && stored.value === resolved.baseIndex)) {
+        const storedValue = stored.state === 'ok' ? stored.value : stored.raw;
+        const reason =
+          stored.state === 'ok'
+            ? 'The contract base index was changed by another settlement while this one was being calculated; retry'
+            : 'The contract resolved base index column now holds an invalid value';
+        logBaseIndexEvent('BASE_INDEX_CONFLICT', {
+          contractItemId: contractId,
+          actualPaymentItemId,
+          resolvedBaseIndex: resolved.baseIndex,
+          storedBaseIndex: storedValue,
+          reason,
+        });
+        return { success: false, subitemsCreated: 0, error: `Base index conflict: ${reason}` };
+      }
+      // stored value already equals the resolved one (a concurrent settlement wrote the same value): nothing to persist
+    }
   }
 
   const paymentSplitAcrossMultiple = pending.length > 1;
@@ -1398,6 +1503,23 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
 
     await createSubitem(p.parentItemId, payload);
     subitemsCreated++;
+
+    // The settlement subitem exists: persist the resolved base index once. A failure here never fails or
+    // reverses the settlement; the next indexed settlement re-resolves and persists again.
+    if (baseIndexToPersist !== null && usedIndex(p)) {
+      const value = baseIndexToPersist;
+      baseIndexToPersist = null;
+      try {
+        await persistContractBaseIndex(contractId, value);
+      } catch (err) {
+        logBaseIndexEvent('BASE_INDEX_PERSIST_FAILED', {
+          contractItemId: contractId,
+          actualPaymentItemId,
+          resolvedBaseIndex: value,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     const statusLabel = contractualPaymentStatusFromAllocation(p.allocation);
     await updateContractualPaymentStatus(p.parentItemId, statusLabel);

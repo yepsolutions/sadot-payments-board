@@ -45,8 +45,10 @@ export const CONTRACTUAL_PAYMENTS = {
     interestLateDays: "numeric_mm1snkkb",
     /** Index change (current / previous − 1) × 100 — previous = contract base or prior payment index */
     indexChangePercent: "numeric_mm1sy5px",
-    /** מדד עדכני — index value for the payment date (Indices board) */
+    /** מדד עדכני — index value for the payment date (CBS) */
     currentIndexValue: "numeric_mm2b6jvk",
+    /** תקופת מדד עדכני — actual CBS index period (MM-YYYY) behind currentIndexValue (text) */
+    currentIndexPeriod: "text_mma1dp0r",
     /** מדד בסיס — index used as denominator in indexation (contract base or prior payment date index) */
     indexationBaseIndex: "numeric_mm2b58jt",
     /** Same category as source actual payment (דירה | רישום זכויות) */
@@ -66,8 +68,13 @@ export const CONTRACTS_BOARD = {
   columns: {
     interestRatePercent: "numeric_mm1fn125",
     baseIndex: "numeric_mm1f17hf",
-    /** Date used to fetch base index from Indices board (before/after 15th rules). Overrides baseIndex when set. */
+    /** Date used to fetch the base index from CBS (before/after 15th rules). Overrides baseIndex when set. */
     baseIndexDate: "date_mm1js4d4",
+    /**
+     * Resolved base index used for customer indexation, persisted by the first successful indexed settlement.
+     * When valid it is used as-is (no CBS lookup); never overwritten automatically. Clear it to force re-resolution.
+     */
+    resolvedBaseIndex: "numeric_mma0ssdh",
   } as const,
 } as const;
 
@@ -128,19 +135,6 @@ export const ACTUAL_PAYMENTS = {
     paymentCategory: "color_mm2b4z50",
     /** % מע"מ — VAT rate; mirrored on contractual subitems (numeric_mm2bkbnx) */
     vatPercent: "numeric_mm2bnnc8",
-  } as const,
-} as const;
-
-/** Index values board - stores CBS price indices (CPI, Construction Input) */
-export const INDEX_BOARD = {
-  boardId: "5092654858",
-  groups: {
-    constructionInput: "topics",
-    consumerPrice: "group_title",
-  } as const,
-  columns: {
-    indexValue: "numeric_mm14kv1j",
-    updateDate: "date4",
   } as const,
 } as const;
 

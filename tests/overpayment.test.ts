@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 process.env.MONDAY_API_TOKEN = 'offline-test-token'; // dummy; fetch is faked below
 
 import { applyPayment, createSubitemPayload } from '../src/services/paymentAllocation';
-import { ACTUAL_PAYMENTS, CONTRACTUAL_PAYMENTS, CONTRACTS_BOARD, INDEX_BOARD } from '../src/config/config';
+import { ACTUAL_PAYMENTS, CONTRACTUAL_PAYMENTS, CONTRACTS_BOARD } from '../src/config/config';
 
 const OVERPAY_COL = 'numeric_mma01yxr';
 const sub = CONTRACTUAL_PAYMENTS.subitems;
@@ -119,19 +119,12 @@ function fakeMonday(body: { query: string; variables?: Record<string, any> }): R
     });
   }
 
-  if (query.includes('GetIndexItems')) {
-    return respond({
-      boards: [
-        {
-          items_page: {
-            cursor: null,
-            items: [
-              { name: '01-2026', column_values: [{ id: INDEX_BOARD.columns.indexValue, value: JSON.stringify(String(contract.currentIndex)) }] },
-            ],
-          },
-        },
-      ],
-    });
+  // Persisting the resolved base index on the contract (first indexed settlement): column empty, write accepted.
+  if (query.includes('GetContractBaseIndex')) {
+    return respond({ items: [{ column_values: [{ id: CONTRACTS_BOARD.columns.resolvedBaseIndex, value: null }] }] });
+  }
+  if (query.includes('PersistContractBaseIndex')) {
+    return respond({ change_multiple_column_values: { id: '77' } });
   }
 
   if (query.includes('CreateSubitem')) {
@@ -172,8 +165,25 @@ beforeEach(() => {
   actualPayment = { amount: 0, vat: 0 };
   console.warn = () => {};
   console.log = () => {};
-  globalThis.fetch = (async (_url: unknown, init?: RequestInit) =>
-    fakeMonday(JSON.parse(String(init?.body)))) as typeof fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    // The public CBS price API, serving the single index month (01-2026) these scenarios use.
+    if (String(url).includes('api.cbs.gov.il')) {
+      return new Response(
+        JSON.stringify({
+          month: [
+            {
+              code: 200010,
+              name: 'construction',
+              date: [{ year: 2026, month: 1, currBase: { baseDesc: '2011 יולי', value: contract.currentIndex }, prevBase: null }],
+            },
+          ],
+          paging: { total_items: 1, page_size: 1000, current_page: 1, last_page: 1 },
+        }),
+        { status: 200 }
+      );
+    }
+    return fakeMonday(JSON.parse(String(init?.body)));
+  }) as typeof fetch;
 });
 
 afterEach(() => {
@@ -350,7 +360,7 @@ test('createSubitemPayload: column only when overpayment > 0', () => {
   };
   const before = {
     remainingPrincipalBefore: 100, remainingInterestBefore: 0, remainingIndexationBefore: 0,
-    interestLateDays: 0, indexChangePercent: 0, currentIndexValue: 0, indexationBaseIndex: 0,
+    interestLateDays: 0, indexChangePercent: 0, currentIndexValue: 0, indexationBaseIndex: 0, currentIndexPeriod: null,
   };
   const args = ['2026-03-01', allocation, before, 'n', '1', 100, false, 'דירה', 0] as const;
 

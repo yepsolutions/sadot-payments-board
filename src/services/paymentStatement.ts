@@ -16,12 +16,20 @@ import {
   ContractualPaymentItem,
   PaymentCategory,
   computeBalancesBeforePayment,
+  createIndexValuesProvider,
   fetchContractDetails,
-  fetchIndexForPaymentDate,
   findMatchingContractualItems,
   getPreviousSubitemBalances,
+  resolveBaseIndex,
   vatGrossMultiplier,
 } from './paymentAllocation';
+import {
+  createIndexResolver,
+  getIndexPeriodForPaymentDate,
+  IndexUnavailableError,
+  logIndexResolutionFailed,
+  type IndexResolver,
+} from './indexResolver';
 
 const ROUND = 2;
 
@@ -319,6 +327,8 @@ interface SubitemRow {
   indexationPaid: number | null;
   interestPaid: number | null;
   currentIndexValue: number | null;
+  /** Stored actual index period (MM-YYYY); null for subitems recorded before the column existed / non-indexed. */
+  indexPeriod: string | null;
   indexChangePercent: number | null;
   vatPercent: number | null;
   paymentCategory: string | null;
@@ -496,6 +506,20 @@ async function fetchContractualPaymentExtras(
   return { principalIncludingVat, paymentStatusLabel };
 }
 
+/** Stored index period text column → "MM-YYYY", or null when empty/invalid (then the date-derived label is used). */
+function parseStoredIndexPeriod(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === '') return null;
+  let text: unknown = value;
+  try {
+    const parsed = JSON.parse(value);
+    text = parsed !== null && typeof parsed === 'object' ? (parsed as { text?: unknown; value?: unknown }).text ?? (parsed as { value?: unknown }).value : parsed;
+  } catch {
+    // plain text
+  }
+  const t = String(text ?? '').trim();
+  return /^(0[1-9]|1[0-2])-\d{4}$/.test(t) ? t : null;
+}
+
 async function fetchPaymentSubitems(
   parentItemId: string,
   paymentCategory: PaymentCategory
@@ -507,7 +531,7 @@ async function fetchPaymentSubitems(
         subitems {
           name
           created_at
-          column_values(ids: ["${sub.splitPaymentAfterVat}", "${sub.principalPayment}", "${sub.indexLinkage}", "${sub.interest}", "${sub.currentIndexValue}", "${sub.indexChangePercent}", "${sub.vatPercent}", "${sub.paymentCategory}"]) {
+          column_values(ids: ["${sub.splitPaymentAfterVat}", "${sub.principalPayment}", "${sub.indexLinkage}", "${sub.interest}", "${sub.currentIndexValue}", "${sub.currentIndexPeriod}", "${sub.indexChangePercent}", "${sub.vatPercent}", "${sub.paymentCategory}"]) {
             id
             value
             ... on StatusValue {
@@ -538,6 +562,7 @@ async function fetchPaymentSubitems(
       let indexationPaid: number | null = null;
       let interestPaid: number | null = null;
       let currentIndexValue: number | null = null;
+      let indexPeriod: string | null = null;
       let indexChangePercent: number | null = null;
       let vatPercent: number | null = null;
       let paymentCategory: string | null = null;
@@ -548,6 +573,7 @@ async function fetchPaymentSubitems(
         else if (cv.id === sub.indexLinkage) indexationPaid = parseNumeric(cv.value ?? null);
         else if (cv.id === sub.interest) interestPaid = parseNumeric(cv.value ?? null);
         else if (cv.id === sub.currentIndexValue) currentIndexValue = parseNumeric(cv.value ?? null);
+        else if (cv.id === sub.currentIndexPeriod) indexPeriod = parseStoredIndexPeriod(cv.value ?? null);
         else if (cv.id === sub.indexChangePercent) indexChangePercent = parseNumeric(cv.value ?? null);
         else if (cv.id === sub.vatPercent) vatPercent = parseNumeric(cv.value ?? null);
         else if (cv.id === sub.paymentCategory) paymentCategory = parseStatusLabel(cv);
@@ -560,6 +586,7 @@ async function fetchPaymentSubitems(
         indexationPaid,
         interestPaid,
         currentIndexValue,
+        indexPeriod,
         indexChangePercent,
         vatPercent,
         paymentCategory,
@@ -692,6 +719,23 @@ function sanitizeFilename(name: string): string {
 export async function buildPaymentStatement(
   contractItemId: string
 ): Promise<CreatePaymentStatementResult> {
+  // One resolver per execution: a CBS series is fetched at most once for the whole statement.
+  const indexResolver = createIndexResolver();
+  try {
+    return await buildPaymentStatementWithIndices(contractItemId, indexResolver);
+  } catch (err) {
+    if (err instanceof IndexUnavailableError) {
+      logIndexResolutionFailed({ operation: 'buildPaymentStatement', contractItemId }, err);
+      return { success: false, error: `Required index unavailable: ${err.message}` };
+    }
+    throw err;
+  }
+}
+
+async function buildPaymentStatementWithIndices(
+  contractItemId: string,
+  indexResolver: IndexResolver
+): Promise<CreatePaymentStatementResult> {
   const contractId = parseInt(contractItemId, 10);
   if (isNaN(contractId)) {
     return { success: false, error: 'Invalid contract item ID' };
@@ -728,7 +772,38 @@ export async function buildPaymentStatement(
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const indexToday = await fetchIndexForPaymentDate(today);
+  // CBS is queried lazily and only where the statement genuinely needs fresh index data:
+  //  - computeBalancesBeforePayment asks for today's + base index only for an index-linked line that can accrue indexation;
+  //  - the next-payment row of an index-linked line shows today's index;
+  //  - the header shows the base index: a persisted base (numeric_mma0ssdh) or a numeric base needs no request; a
+  //    base index date is resolved from CBS only when the contract has index-linked apartment lines.
+  // Paid lines use the values stored on their settlement subitems. A required index that is missing or
+  // unavailable fails the statement — never a default value.
+  const getIndexValues = createIndexValuesProvider({ contractDetails, paymentDate: today, resolver: indexResolver });
+  const requireIndexToday = () => indexResolver.getConstructionIndexForDate(today, 'current');
+
+  // Header base index. A valid persisted base (numeric_mma0ssdh) is used as-is — no CBS request; its month label
+  // is derived from the configured base date (no request). Otherwise the existing behavior: a base index date is
+  // resolved from CBS only when the contract has index-linked apartment lines; a numeric base needs no request.
+  // An invalid persisted value fails the statement when a base index is needed. This never writes to the contract.
+  const hasIndexLinkedLines = contractualItems.some(
+    (i) => i.paymentCategory !== 'רישום זכויות' && i.indexLinkedStatus !== 'X'
+  );
+  let headerBase: { value: number; period: string | null } | null = null;
+  if (contractDetails) {
+    if (contractDetails.persistedBaseIndex !== null) {
+      headerBase = {
+        value: contractDetails.persistedBaseIndex,
+        period: contractDetails.baseIndexDate ? getIndexPeriodForPaymentDate(contractDetails.baseIndexDate) : null,
+      };
+    } else if (contractDetails.persistedBaseIndexIssue) {
+      if (hasIndexLinkedLines) await resolveBaseIndex(contractDetails, indexResolver); // throws with a clear reason
+    } else if (contractDetails.baseIndexDate) {
+      if (hasIndexLinkedLines) headerBase = await resolveBaseIndex(contractDetails, indexResolver);
+    } else if (contractDetails.numericBaseIndex !== null) {
+      headerBase = { value: contractDetails.numericBaseIndex, period: null };
+    }
+  }
 
   const rows: PaymentStatementRow[] = [];
   let totalPrincipalPaid = 0;
@@ -766,9 +841,16 @@ export async function buildPaymentStatement(
           s.indexationPaid != null ? round(s.indexationPaid * lineVatMult) : null;
         const receiptIso = parseSubitemNameToIsoDate(s.name);
         let indexMonth: string | null = null;
-        if (!isRegistration && receiptIso) {
-          const idx = await fetchIndexForPaymentDate(receiptIso);
-          indexMonth = formatIndexPeriodHebrew(idx?.period ?? null);
+        if (!isRegistration) {
+          // Stored actual period first (exactly what the settlement used, incl. unpublished-month fallback).
+          // Subitems recorded before that column existed keep the date-derived label — only when an index value
+          // was stored — which can differ from the period actually used if it was unpublished at settlement.
+          // No CBS request is ever made for labels. Neither a period nor a value → no label.
+          if (s.indexPeriod) {
+            indexMonth = formatIndexPeriodHebrew(s.indexPeriod);
+          } else if (s.currentIndexValue != null && s.currentIndexValue > 0 && receiptIso) {
+            indexMonth = formatIndexPeriodHebrew(getIndexPeriodForPaymentDate(receiptIso));
+          }
         }
         return {
           receiptDate: receiptIso ?? s.name,
@@ -812,8 +894,7 @@ export async function buildPaymentStatement(
       today,
       paymentBase,
       contractDetails as ContractDetails | null,
-      indexToday?.value ?? 100,
-      indexToday?.period ?? ''
+      getIndexValues
     );
 
     // Do not clamp to ≥0 — open credits (negative principal) must still appear
@@ -878,12 +959,15 @@ export async function buildPaymentStatement(
         latest?.currentIndexValue && latest.currentIndexValue > 0
           ? latest.currentIndexValue
           : balances.indexationBaseIndex || null;
-      const todayIndex = indexToday?.value ?? balances.currentIndexValue;
+      // Index-linked lines show today's index; a non-index-linked line shows none (and needs no CBS request).
+      const indexLinkedRow = item.indexLinkedStatus !== 'X';
+      const indexTodayForRow = indexLinkedRow ? await requireIndexToday() : null;
+      const todayIndex = indexTodayForRow?.value ?? 0;
       const accrued = indexationFromLastPaymentToToday(
         remainingPrincipalPositive,
         lastPaymentIndex,
         todayIndex,
-        item.indexLinkedStatus !== 'X'
+        indexLinkedRow
       );
       const interestPreVat = Math.max(remaining.interest, 0);
       const indexationPreVat = accrued.indexation;
@@ -891,8 +975,8 @@ export async function buildPaymentStatement(
       currentBalance = round(
         (remainingPrincipalPositive + interestPreVat + indexationPreVat) * vatMult
       );
-      indexMonth = formatIndexPeriodHebrew(indexToday?.period ?? null);
-      indexValue = todayIndex || null;
+      indexMonth = indexTodayForRow ? formatIndexPeriodHebrew(indexTodayForRow.period) : null;
+      indexValue = indexTodayForRow ? todayIndex || null : null;
       indexChangePercent = accrued.indexChangePercent;
       indexationAmount = round(indexationPreVat * vatMult);
     } else if (isRegistration || isCredit) {
@@ -984,8 +1068,8 @@ export async function buildPaymentStatement(
       apartmentDescription: apartmentDescription || apartmentDetails.apartmentName,
       buildingName: apartmentDetails.buildingName,
       totalContractAmount: resolvedApartmentPrice,
-      baseIndex: contractDetails?.baseIndex ?? null,
-      baseIndexPeriod: contractDetails?.baseIndexPeriod ?? null,
+      baseIndex: headerBase?.value ?? null,
+      baseIndexPeriod: headerBase?.period ?? null,
       generationDate: today,
     },
     summary: {
