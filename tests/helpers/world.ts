@@ -10,7 +10,7 @@ import {
   CONTRACTS_BOARD,
   CONTRACTUAL_PAYMENTS,
   PDF_CONTRACTS_BOARD,
-  PDF_CONTRACTUAL_PAYMENTS,
+  VAT_BOARDS,
 } from '../../src/config/config';
 
 process.env.MONDAY_API_TOKEN = 'offline-test-token'; // dummy; fetch is faked
@@ -134,6 +134,11 @@ export interface WorldItem {
   id: string;
   name: string;
   principal: number;
+  /** Raw stored-net cell override: null = blank cell, string = raw cell text. Default: `principal`. */
+  principalCell?: string | null;
+  /** Contractual VAT inputs (numeric_mm0tv8dx gross, numeric_mma1q64q rate); undefined/null = blank cells. */
+  gross?: number | string | null;
+  vat?: number | string | null;
   due: string;
   category?: Category;
   indexLinked?: 'V' | 'X';
@@ -162,9 +167,12 @@ export interface SupplierWorld {
 export class World {
   // customer
   actual = {
-    amount: 0,
+    /** Gross receipt amount (numeric_mm0tyhpc): number | raw string | null (blank cell) */
+    amount: 0 as number | string | null,
+    /** Stored (possibly stale) calculated net — the settlement must ignore it */
     amountBeforeVat: undefined as number | undefined,
-    vat: 0,
+    /** VAT percentage (numeric_mm2bnnc8): number | raw string | null (blank cell) */
+    vat: 0 as number | string | null,
     receiptDate: '2026-03-01',
     indexDate: undefined as string | undefined,
     category: 'דירה' as Category,
@@ -233,12 +241,13 @@ export class World {
       case 'GetActualPayment': {
         const a = this.actual;
         const cvs: any[] = [
-          { id: ap.receiptAmount, value: JSON.stringify(String(a.amount)), type: 'numbers' },
-          { id: ap.receiptAmountBeforeVat, value: JSON.stringify(String(a.amountBeforeVat ?? a.amount)), type: 'numbers' },
+          // A deleted/stale net column on the board: the backend must neither request nor use it.
+          ...(a.amountBeforeVat !== undefined ? [{ id: 'numeric_mm2bfks3', value: JSON.stringify(String(a.amountBeforeVat)), type: 'numbers' }] : []),
+          { id: VAT_BOARDS.actual.inputColumn, value: a.amount === null ? null : JSON.stringify(String(a.amount)), type: 'numbers' },
           { id: ap.receiptDate, value: JSON.stringify({ date: a.receiptDate }), type: 'date' },
           { id: ap.contracts, value: null, type: 'board_relation', linked_item_ids: ['77'] },
           { id: ap.paymentCategory, value: null, type: 'status', label: a.category },
-          { id: ap.vatPercent, value: JSON.stringify(String(a.vat)), type: 'numbers' },
+          { id: VAT_BOARDS.actual.rateColumn, value: a.vat === null ? null : JSON.stringify(String(a.vat)), type: 'numbers' },
         ];
         if (a.indexDate) cvs.push({ id: ap.indexPaymentDate, value: JSON.stringify({ date: a.indexDate }), type: 'date' });
         return this.respond({ items: [{ id: '900', name: 'Receipt 900', column_values: cvs }] });
@@ -258,7 +267,13 @@ export class World {
                     { id: citems.indexLinkedStatus, value: null, label: i.indexLinked ?? 'V' },
                     { id: citems.interestChargeStatus, value: null, label: i.interestCharge ?? 'V' },
                     { id: citems.paymentCategory, value: null, label: i.category ?? 'דירה' },
-                    { id: citems.principalBeforeVat, value: JSON.stringify(String(i.principal)) },
+                    {
+                      id: citems.legacyPrincipalBeforeVat,
+                      value: i.principalCell !== undefined ? i.principalCell : JSON.stringify(String(i.principal)),
+                    },
+                    // PDF scenarios describe the gross principal as `principalInclVat`.
+                    { id: VAT_BOARDS.contractual.inputColumn, value: (i.gross ?? i.principalInclVat) == null ? null : JSON.stringify(String(i.gross ?? i.principalInclVat)) },
+                    { id: VAT_BOARDS.contractual.rateColumn, value: i.vat == null ? null : JSON.stringify(String(i.vat)) },
                   ],
                 })),
               },
@@ -400,7 +415,6 @@ export class World {
           items: [
             {
               column_values: [
-                { id: PDF_CONTRACTUAL_PAYMENTS.principalIncludingVat, value: it?.principalInclVat != null ? JSON.stringify(String(it.principalInclVat)) : null },
                 { id: citems.paymentStatus, value: null, label: it?.statusLabel ?? null },
               ],
             },

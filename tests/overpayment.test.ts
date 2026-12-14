@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 
 process.env.MONDAY_API_TOKEN = 'offline-test-token'; // dummy; fetch is faked below
 
-import { applyPayment, createSubitemPayload } from '../src/services/paymentAllocation';
+import { applyPayment, createSubitemPayload, vatGrossMultiplier } from '../src/services/paymentAllocation';
 import { ACTUAL_PAYMENTS, CONTRACTUAL_PAYMENTS, CONTRACTS_BOARD } from '../src/config/config';
 
 const OVERPAY_COL = 'numeric_mma01yxr';
@@ -34,6 +34,10 @@ const realFetch = globalThis.fetch;
 const origWarn = console.warn;
 const origLog = console.log;
 
+function grossOf(p: { amount: number; vat: number }): number {
+  return Math.round(p.amount * vatGrossMultiplier(p.vat) * 100) / 100;
+}
+
 function respond(data: unknown): Response {
   return new Response(JSON.stringify({ data }), { status: 200 });
 }
@@ -49,8 +53,11 @@ function fakeMonday(body: { query: string; variables?: Record<string, any> }): R
           id: '900',
           name: 'Receipt 900',
           column_values: [
-            { id: ap.receiptAmount, value: JSON.stringify(String(actualPayment.amount)), type: 'numbers' },
-            { id: ap.receiptAmountBeforeVat, value: JSON.stringify(String(actualPayment.amount)), type: 'numbers' },
+            // `actualPayment.amount` in this suite is the NET (pre-VAT) amount being allocated. The board holds the
+            // gross (the user input), so the fake grosses it up; the settlement must derive the net again itself.
+            { id: ap.receiptAmount, value: JSON.stringify(String(grossOf(actualPayment))), type: 'numbers' },
+            // A deliberately stale calculated net: it must never be used by the settlement.
+            { id: 'numeric_mm2bfks3', value: JSON.stringify(String(actualPayment.amount + 999)), type: 'numbers' },
             { id: ap.receiptDate, value: JSON.stringify({ date: '2026-03-01' }), type: 'date' },
             { id: ap.contracts, value: null, type: 'board_relation', linked_item_ids: ['77'] },
             { id: ap.paymentCategory, value: null, type: 'status', label: category },
@@ -76,7 +83,7 @@ function fakeMonday(body: { query: string; variables?: Record<string, any> }): R
                 { id: items.indexLinkedStatus, value: null, label: category === 'דירה' ? 'V' : 'X' },
                 { id: items.interestChargeStatus, value: null, label: category === 'דירה' ? 'V' : 'X' },
                 { id: items.paymentCategory, value: null, label: category },
-                { id: items.principalBeforeVat, value: JSON.stringify(String(i.principal)) },
+                { id: items.legacyPrincipalBeforeVat, value: JSON.stringify(String(i.principal)) },
               ],
             })),
           },
@@ -398,7 +405,8 @@ test('apartment: full settlement with interest and indexation records the exact 
 test('apartment: exact settlement including interest and indexation records no overpayment', async () => {
   category = 'דירה';
   contractualItems = [item('1', '1 Payment', 1000, '2026-01-10')];
-  actualPayment = { amount: 1113.7, vat: 18 };
+  // VAT 0: 1,113.70 has no exact gross at 18% in cents (1,314.17 / 1.18 = 1,113.71), so the exactness is tested at 0%.
+  actualPayment = { amount: 1113.7, vat: 0 };
 
   await applyPayment({ actualPaymentItemId: '900' });
 
@@ -468,7 +476,7 @@ test('diagnostics: one single-line JSON log with all fields when an overpayment 
   assert.equal(lines.length, 1);
   assert.deepEqual(parseDiagnostics(lines[0]), {
     actualPaymentItemId: '900',
-    originalReceiptAmountInclVat: 1300,
+    originalReceiptAmountInclVat: 1534, // gross of the 1,300 net at 18%
     receiptAmountBeforeVat: 1300,
     vatPercent: 18,
     totalAllocatedBeforeVat: 1000,

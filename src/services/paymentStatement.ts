@@ -9,7 +9,6 @@ import {
   APARTMENTS_BOARD,
   CONTRACTUAL_PAYMENTS,
   PDF_CONTRACTS_BOARD,
-  PDF_CONTRACTUAL_PAYMENTS,
 } from '../config/config';
 import {
   ContractDetails,
@@ -21,8 +20,10 @@ import {
   findMatchingContractualItems,
   getPreviousSubitemBalances,
   resolveBaseIndex,
+  resolveContractualAmounts,
   vatGrossMultiplier,
 } from './paymentAllocation';
+import { VatInputError } from './vat';
 import {
   createIndexResolver,
   getIndexPeriodForPaymentDate,
@@ -316,7 +317,6 @@ interface ContractHeaderRaw {
 }
 
 interface ContractualPaymentExtras {
-  principalIncludingVat: number | null;
   paymentStatusLabel: string | null;
 }
 
@@ -476,7 +476,7 @@ async function fetchContractualPaymentExtras(
   const query = `
     query GetContractualExtras($itemId: ID!) {
       items(ids: [$itemId]) {
-        column_values(ids: ["${PDF_CONTRACTUAL_PAYMENTS.principalIncludingVat}", "${CONTRACTUAL_PAYMENTS.items.paymentStatus}"]) {
+        column_values(ids: ["${CONTRACTUAL_PAYMENTS.items.paymentStatus}"]) {
           id
           value
           ... on StatusValue {
@@ -492,18 +492,15 @@ async function fetchContractualPaymentExtras(
   }>(query, { itemId: parseInt(itemId, 10) });
 
   const cvs = data.items?.[0]?.column_values ?? [];
-  let principalIncludingVat: number | null = null;
   let paymentStatusLabel: string | null = null;
 
   for (const cv of cvs) {
-    if (cv.id === PDF_CONTRACTUAL_PAYMENTS.principalIncludingVat) {
-      principalIncludingVat = parseNumeric(cv.value ?? null);
-    } else if (cv.id === CONTRACTUAL_PAYMENTS.items.paymentStatus) {
+    if (cv.id === CONTRACTUAL_PAYMENTS.items.paymentStatus) {
       paymentStatusLabel = parseStatusLabel(cv);
     }
   }
 
-  return { principalIncludingVat, paymentStatusLabel };
+  return { paymentStatusLabel };
 }
 
 /** Stored index period text column → "MM-YYYY", or null when empty/invalid (then the date-derived label is used). */
@@ -656,11 +653,18 @@ function resolveDisplayVatRate(options: {
   fromSubitems: number | null | undefined;
   principalPreVat: number | null | undefined;
   principalInclVat: number | null | undefined;
+  /** The contractual line's own explicitly configured VAT rate (0 is valid), when it has one. */
+  lineRate?: number | null;
   fallbackVat?: number | null;
 }): number {
   const fromSub = options.fromSubitems;
   if (fromSub != null && Number.isFinite(fromSub) && fromSub !== 0) {
     return fromSub;
+  }
+
+  // A line with its own configured rate: exact (no inference from a rounded gross/net pair).
+  if (options.lineRate != null && Number.isFinite(options.lineRate)) {
+    return options.lineRate;
   }
 
   const pre = options.principalPreVat;
@@ -727,6 +731,10 @@ export async function buildPaymentStatement(
     if (err instanceof IndexUnavailableError) {
       logIndexResolutionFailed({ operation: 'buildPaymentStatement', contractItemId }, err);
       return { success: false, error: `Required index unavailable: ${err.message}` };
+    }
+    // A contractual line that uses the VAT inputs has an invalid/missing amount or rate: fail clearly, never guess.
+    if (err instanceof VatInputError) {
+      return { success: false, error: err.message };
     }
     throw err;
   }
@@ -822,10 +830,13 @@ async function buildPaymentStatementWithIndices(
 
     const vatFromSubitems =
       subitems.length > 0 ? (subitems[subitems.length - 1].vatPercent ?? null) : null;
+    // Net/gross of the line come from the shared derivation (same as settlement). A settled line never fails here.
+    const amounts = resolveContractualAmounts(item, subitems.length > 0 ? 'settled' : 'statement');
     const vatPercent = resolveDisplayVatRate({
       fromSubitems: vatFromSubitems,
-      principalPreVat: item.principal,
-      principalInclVat: extras.principalIncludingVat,
+      principalPreVat: amounts.net,
+      principalInclVat: amounts.gross,
+      lineRate: amounts.rate,
       fallbackVat: contractVatFallback,
     });
     const vatMult = vatGrossMultiplier(vatPercent);
@@ -878,13 +889,13 @@ async function buildPaymentStatementWithIndices(
 
     const previous = await getPreviousSubitemBalances(
       item.id,
-      item.principal,
+      amounts.net,
       item.paymentCategory
     );
     // Keep the signed remaining principal — negative = open credit / discount
     const remainingPrincipalRaw = previous.remainingPrincipal;
     const remainingPrincipalPositive = Math.max(remainingPrincipalRaw, 0);
-    const isCredit = remainingPrincipalRaw < 0 || item.principal < 0;
+    const isCredit = remainingPrincipalRaw < 0 || amounts.net < 0;
     const paymentBase = remainingPrincipalPositive;
 
     const { balances, remaining } = await computeBalancesBeforePayment(
@@ -894,7 +905,8 @@ async function buildPaymentStatementWithIndices(
       today,
       paymentBase,
       contractDetails as ContractDetails | null,
-      getIndexValues
+      getIndexValues,
+      () => amounts.net
     );
 
     // Do not clamp to ≥0 — open credits (negative principal) must still appear
@@ -913,7 +925,7 @@ async function buildPaymentStatementWithIndices(
         name: item.name,
         paymentCategory: item.paymentCategory,
         status: extras.paymentStatusLabel,
-        principal: item.principal,
+        principal: amounts.net,
         remainingPrincipal: remainingPrincipalRaw,
         balancePreVat,
       });
@@ -926,7 +938,7 @@ async function buildPaymentStatementWithIndices(
       rows.push({
         contractualDueDate: item.contractualDueDate,
         milestoneDescription: item.name,
-        principalIncludingVat: extras.principalIncludingVat,
+        principalIncludingVat: amounts.gross,
         receipts,
         currentBalance: 0,
         statusLabel: extras.paymentStatusLabel,
@@ -1023,7 +1035,7 @@ async function buildPaymentStatementWithIndices(
       milestoneDescription: item.name,
       // Always the full contractual principal — leftover lives in the יתרה sub-row
       principalIncludingVat:
-        extras.principalIncludingVat ?? residualPrincipalInclVat,
+        amounts.gross ?? residualPrincipalInclVat,
       receipts: hasReceipts
         ? receipts
         : emptyReceipts({

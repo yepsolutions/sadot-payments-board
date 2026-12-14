@@ -19,6 +19,7 @@ import {
   ACTUAL_PAYMENTS,
   CONTRACTUAL_PAYMENTS,
   CONTRACTS_BOARD,
+  VAT_BOARDS,
 } from '../config/config';
 import {
   createIndexResolver,
@@ -27,6 +28,16 @@ import {
   logIndexResolutionFailed,
   type IndexResolver,
 } from './indexResolver';
+import {
+  parseNumberCell,
+  parseVatRateCell,
+  vatGrossMultiplier,
+  deriveVatAmounts,
+  VatInputError,
+  type ParsedNumber,
+} from './vat';
+
+export { vatGrossMultiplier };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -37,8 +48,13 @@ export interface ActualPaymentItem {
   id: string;
   name: string;
   receiptAmount: number;
-  /** Pre-VAT actual payment from source item (`numeric_mm2bfks3`); used for subitems.actualReceipt. */
+  /**
+   * Pre-VAT receipt amount, ALWAYS calculated here with `deriveVatAmounts` from the configured input amount and the
+   * VAT percentage (`VAT_BOARDS.actual`). No stored/Formula net column is read. 0 when inputs are invalid.
+   */
   receiptAmountBeforeVat: number;
+  /** Set when the gross amount or the VAT percentage is missing/invalid — the settlement must fail before any write. */
+  inputIssue: string | null;
   receiptDate: string | null;
   /**
    * Optional `date_mm2bcmy6`. When set, used instead of receiptDate for index lookup,
@@ -48,7 +64,7 @@ export interface ActualPaymentItem {
   linkedContractIds: number[];
   /** From actual payment board status; defaults to דירה when unset. */
   paymentCategory: PaymentCategory;
-  /** % מע"מ from actual payment board (`numeric_mm2bnnc8`); 0 when unset. */
+  /** % מע"מ from the actual payment (`numeric_mm2bnnc8`): the VAT rate applied during settlement. 0 only when explicitly 0. */
   vatPercent: number;
 }
 
@@ -57,7 +73,11 @@ export interface ContractualPaymentItem {
   name: string;
   /** Tie-breaker when contractual due dates match (leading digits from item name). */
   paymentOrder: number;
-  principal: number;
+  /**
+   * Parsed (never defaulted) VAT-related cells of the line. Use `resolveContractualAmounts` to get the net/gross —
+   * never read these directly. `legacyNet` is the historical `numeric_mm2bhrm1` fallback (to be deleted).
+   */
+  vatInputs: { input: ParsedNumber; rate: ParsedNumber; legacyNet: ParsedNumber };
   contractualDueDate: string | null;
   /** "V" = index-linked, "X" = not index-linked (indexation always 0). Default "V" when unset. */
   indexLinkedStatus: "V" | "X";
@@ -113,17 +133,6 @@ const ROUND = 2;
 
 function round(value: number): number {
   return Math.round(value * 10 ** ROUND) / 10 ** ROUND;
-}
-
-/**
- * Gross = net × (1 + rate). Board may store VAT as a fraction (0.18) or as percent (18).
- * Matches spreadsheet-style *(1+numeric_mm2bkbnx) whether the cell is 0.18 or 18.
- */
-export function vatGrossMultiplier(vatRate: number): number {
-  const v = Number.isFinite(vatRate) ? vatRate : 0;
-  if (v === 0) return 1;
-  if (Math.abs(v) < 1) return 1 + v;
-  return 1 + v / 100;
 }
 
 /** Format date for subitem name: "Mar 1, 2026" */
@@ -209,7 +218,7 @@ export async function fetchActualPaymentItem(
       items(ids: [$itemId]) {
         id
         name
-        column_values(ids: ["${ACTUAL_PAYMENTS.columns.receiptAmount}", "${ACTUAL_PAYMENTS.columns.receiptAmountBeforeVat}", "${ACTUAL_PAYMENTS.columns.receiptDate}", "${ACTUAL_PAYMENTS.columns.indexPaymentDate}", "${ACTUAL_PAYMENTS.columns.contracts}", "${ACTUAL_PAYMENTS.columns.contractId}", "${ACTUAL_PAYMENTS.columns.paymentCategory}", "${ACTUAL_PAYMENTS.columns.vatPercent}"]) {
+        column_values(ids: ["${VAT_BOARDS.actual.inputColumn}", "${ACTUAL_PAYMENTS.columns.receiptDate}", "${ACTUAL_PAYMENTS.columns.indexPaymentDate}", "${ACTUAL_PAYMENTS.columns.contracts}", "${ACTUAL_PAYMENTS.columns.contractId}", "${ACTUAL_PAYMENTS.columns.paymentCategory}", "${VAT_BOARDS.actual.rateColumn}"]) {
           id
           value
           type
@@ -239,30 +248,17 @@ export async function fetchActualPaymentItem(
     return null;
   }
 
-  let receiptAmount = 0;
-  let receiptAmountBeforeVat = 0;
+  let inputCell: ParsedNumber = { state: 'missing' };
+  let vatCell: ParsedNumber = { state: 'missing' };
   let receiptDate: string | null = null;
   let indexPaymentDate: string | null = null;
   let linkedContractIds: number[] = [];
   let contractIdText: string | null = null;
   let paymentCategory: PaymentCategory = 'דירה';
-  let vatPercent = 0;
 
   for (const cv of item.column_values) {
-    if (cv.id === ACTUAL_PAYMENTS.columns.receiptAmount) {
-      try {
-        const parsed = JSON.parse(cv.value || '{}');
-        receiptAmount = parseFloat(parsed.value ?? parsed) || 0;
-      } catch {
-        receiptAmount = parseFloat(cv.value ?? '') || 0;
-      }
-    } else if (cv.id === ACTUAL_PAYMENTS.columns.receiptAmountBeforeVat) {
-      try {
-        const parsed = JSON.parse(cv.value || '{}');
-        receiptAmountBeforeVat = parseFloat(parsed.value ?? parsed) || 0;
-      } catch {
-        receiptAmountBeforeVat = parseFloat(cv.value ?? '') || 0;
-      }
+    if (cv.id === VAT_BOARDS.actual.inputColumn) {
+      inputCell = parseNumberCell(cv.value);
     } else if (cv.id === ACTUAL_PAYMENTS.columns.receiptDate) {
       try {
         const parsed = JSON.parse(cv.value || '{}');
@@ -295,13 +291,8 @@ export async function fetchActualPaymentItem(
       if (contractIdText && typeof contractIdText !== 'string') contractIdText = String(contractIdText);
     } else if (cv.id === ACTUAL_PAYMENTS.columns.paymentCategory) {
       paymentCategory = parsePaymentCategoryLabel(cv);
-    } else if (cv.id === ACTUAL_PAYMENTS.columns.vatPercent) {
-      try {
-        const parsed = JSON.parse(cv.value || '{}');
-        vatPercent = parseFloat(parsed.value ?? parsed) || 0;
-      } catch {
-        vatPercent = parseFloat(cv.value ?? '') || 0;
-      }
+    } else if (cv.id === VAT_BOARDS.actual.rateColumn) {
+      vatCell = parseVatRateCell(cv.value);
     }
   }
 
@@ -311,15 +302,35 @@ export async function fetchActualPaymentItem(
     if (!isNaN(parsed)) linkedContractIds = [parsed];
   }
 
-  if (!receiptAmount || receiptAmount <= 0) {
-    logger.warn('Actual payment item has no valid receipt amount', { itemId, receiptAmount });
+  // Net is derived here (deriveVatAmounts, direction from VAT_BOARDS.actual) from the amount the user typed and the
+  // VAT rate — independent of any display Formula column. A missing/invalid amount or VAT rate is never guessed.
+  const cfg = VAT_BOARDS.actual;
+  let inputIssue: string | null = null;
+  if (inputCell.state !== 'ok' || inputCell.value <= 0) {
+    inputIssue =
+      inputCell.state === 'missing'
+        ? `Missing receipt amount (${cfg.inputColumn})`
+        : `Invalid receipt amount (${cfg.inputColumn}): ${inputCell.state === 'invalid' ? `"${inputCell.raw}"` : 'must be greater than 0'}`;
+  } else if (vatCell.state === 'missing') {
+    inputIssue = `Missing VAT percentage (${cfg.rateColumn}) — enter 0 for no VAT`;
+  } else if (vatCell.state === 'invalid') {
+    inputIssue = `Invalid VAT percentage (${cfg.rateColumn}): "${vatCell.raw}"`;
   }
+  if (inputIssue) {
+    logger.warn('VAT_INPUT_INVALID', { operation: 'applyPayment', actualPaymentItemId: itemId, reason: inputIssue });
+  }
+  const vatPercent = vatCell.state === 'ok' ? vatCell.value : 0;
+  const derived =
+    !inputIssue && inputCell.state === 'ok' ? deriveVatAmounts(cfg.direction, inputCell.value, vatPercent) : { net: 0, gross: 0 };
+  const receiptAmount = derived.gross ?? 0;
+  const netAmount = derived.net ?? 0;
 
   return {
     id: item.id,
     name: item.name ?? '',
     receiptAmount: round(receiptAmount),
-    receiptAmountBeforeVat: round(receiptAmountBeforeVat || receiptAmount),
+    receiptAmountBeforeVat: round(netAmount),
+    inputIssue,
     receiptDate,
     indexPaymentDate,
     linkedContractIds,
@@ -363,7 +374,9 @@ export async function findMatchingContractualItems(
     CONTRACTUAL_PAYMENTS.items.indexLinkedStatus,
     CONTRACTUAL_PAYMENTS.items.interestChargeStatus,
     CONTRACTUAL_PAYMENTS.items.paymentCategory,
-    CONTRACTUAL_PAYMENTS.items.principalBeforeVat,
+    VAT_BOARDS.contractual.inputColumn,
+    VAT_BOARDS.contractual.rateColumn,
+    CONTRACTUAL_PAYMENTS.items.legacyPrincipalBeforeVat,
   ].join('", "');
 
   do {
@@ -474,13 +487,20 @@ export async function findMatchingContractualItems(
 
   const contractual: ContractualPaymentItem[] = [];
   for (const item of items) {
-    let principalBeforeVat = 0;
     let contractualDueDate: string | null = null;
     let rowPaymentCategory: PaymentCategory = 'דירה';
     let indexLinkedCv: ContractualColumnValue | undefined;
     let interestChargeCv: ContractualColumnValue | undefined;
+    const vatInputs: ContractualPaymentItem['vatInputs'] = {
+      input: { state: 'missing' },
+      rate: { state: 'missing' },
+      legacyNet: { state: 'missing' },
+    };
 
     for (const cv of item.column_values) {
+      if (cv.id === VAT_BOARDS.contractual.inputColumn) vatInputs.input = parseNumberCell(cv.value);
+      else if (cv.id === VAT_BOARDS.contractual.rateColumn) vatInputs.rate = parseVatRateCell(cv.value);
+      else if (cv.id === CONTRACTUAL_PAYMENTS.items.legacyPrincipalBeforeVat) vatInputs.legacyNet = parseNumberCell(cv.value);
       try {
         const parsed = JSON.parse(cv.value || '{}');
         if (cv.id === CONTRACTUAL_PAYMENTS.items.contractualDueDate) {
@@ -491,9 +511,6 @@ export async function findMatchingContractualItems(
           indexLinkedCv = cv as ContractualColumnValue;
         } else if (cv.id === CONTRACTUAL_PAYMENTS.items.interestChargeStatus) {
           interestChargeCv = cv as ContractualColumnValue;
-        } else {
-          const val = parseFloat(parsed.value ?? parsed) || 0;
-          if (cv.id === CONTRACTUAL_PAYMENTS.items.principalBeforeVat) principalBeforeVat = val;
         }
       } catch {
         if (cv.id === CONTRACTUAL_PAYMENTS.items.contractualDueDate) {
@@ -504,9 +521,6 @@ export async function findMatchingContractualItems(
           indexLinkedCv = cv as ContractualColumnValue;
         } else if (cv.id === CONTRACTUAL_PAYMENTS.items.interestChargeStatus) {
           interestChargeCv = cv as ContractualColumnValue;
-        } else {
-          const val = parseFloat(cv.value ?? '') || 0;
-          if (cv.id === CONTRACTUAL_PAYMENTS.items.principalBeforeVat) principalBeforeVat = val;
         }
       }
     }
@@ -524,15 +538,13 @@ export async function findMatchingContractualItems(
       ),
     ]);
 
-    // Principal for first subitem — allow negative (discount / credit).
-    const principal = round(principalBeforeVat);
     const paymentOrder = parsePaymentOrder(item.name ?? '');
 
     contractual.push({
       id: item.id,
       name: item.name ?? '',
       paymentOrder,
-      principal,
+      vatInputs,
       contractualDueDate,
       indexLinkedStatus,
       interestChargeStatus,
@@ -741,11 +753,99 @@ interface PreviousSubitemBalances {
   previousSubitemPaymentDate: string | null;
 }
 
+export interface ContractualAmounts {
+  /** Original net (pre-VAT) principal — what settlement allocates against. May be negative (credit). */
+  net: number;
+  /** Amount including VAT for display, or null when it cannot be derived. */
+  gross: number | null;
+  /** The line's own explicitly configured VAT rate (0 is valid), or null when none is configured. */
+  rate: number | null;
+  source: 'derived' | 'legacy-net';
+}
+
+/**
+ * - 'settlement': strict. Used when a receipt is applied. Missing/invalid required inputs throw `VatInputError`.
+ * - 'statement': PDF for a line with no receipts yet. Strict for lines that use the new inputs, but a historical
+ *   line with nothing configured at all keeps its previous presentation (principal 0).
+ * - 'settled': the line already has settlement subitems (balances come from them). Never throws: the amounts are
+ *   best effort and only used for display (credit flag, VAT-rate display).
+ */
+export type ContractualAmountsMode = 'settlement' | 'statement' | 'settled';
+
+/**
+ * The single place that derives the net/gross principal of a contractual line, for settlement AND the PDF.
+ *
+ * - The line has an explicit VAT rate (0 is valid): amounts come from `deriveVatAmounts` with the direction and
+ *   input column configured in `VAT_BOARDS.contractual`. A differing legacy net (stale) is only logged.
+ * - No VAT rate configured (existing lines) and a legacy net exists: HISTORICAL FALLBACK — the old stored net
+ *   (`legacyPrincipalBeforeVat`, to be deleted) is used exactly as it is.
+ * - Anything else required but missing/invalid: fails (never treated as 0), per `mode`.
+ *
+ * Settled lines never need an original principal for balances (they come from the previous subitem), so a later
+ * VAT-rate or amount edit cannot alter existing balances.
+ */
+export function resolveContractualAmounts(item: ContractualPaymentItem, mode: ContractualAmountsMode): ContractualAmounts {
+  const cfg = VAT_BOARDS.contractual;
+  const { input, rate, legacyNet } = item.vatInputs;
+  const label = `Contractual payment "${item.name}" (item ${item.id})`;
+  const legacyValue = legacyNet.state === 'ok' ? round(legacyNet.value) : null;
+  const rateValue = rate.state === 'ok' ? rate.value : null;
+  const inputValue = input.state === 'ok' ? input.value : null;
+
+  const fail = (reason: string): ContractualAmounts => {
+    if (mode === 'settled') {
+      // Display-only best effort for a line that is already settled: never a new failure for a valid history.
+      const d = inputValue !== null ? deriveVatAmounts(cfg.direction, inputValue, rateValue) : { net: null, gross: null };
+      return { net: d.net ?? legacyValue ?? 0, gross: d.gross, rate: rateValue, source: d.net !== null ? 'derived' : 'legacy-net' };
+    }
+    logger.warn('VAT_INPUT_INVALID', { operation: mode === 'settlement' ? 'applyPayment' : 'buildPaymentStatement', contractualItemId: item.id, reason });
+    throw new VatInputError(`${label}: ${reason}`);
+  };
+
+  if (rate.state === 'invalid') return fail(`invalid VAT percentage (${cfg.rateColumn}) "${rate.raw}"`);
+
+  if (inputValue !== null) {
+    const d = deriveVatAmounts(cfg.direction, inputValue, rateValue);
+    if (d.net !== null) {
+      if (legacyValue !== null && Math.abs(legacyValue - d.net) > 0.01) {
+        logger.warn('VAT_NET_MISMATCH', {
+          contractualItemId: item.id,
+          legacyNet: legacyValue,
+          calculatedNet: d.net,
+          note: 'the legacy stored net differs; the value derived from the input amount is used',
+        });
+      }
+      return { net: d.net, gross: d.gross, rate: rateValue, source: 'derived' };
+    }
+    // The input needs a VAT rate to derive the net and none is configured → historical line.
+  } else if (input.state === 'invalid') {
+    return fail(`invalid amount (${cfg.inputColumn}) "${input.raw}"`);
+  } else if (rateValue !== null && cfg.direction === 'grossToNet') {
+    return fail(`VAT percentage is set but the amount including VAT (${cfg.inputColumn}) is missing`);
+  } else if (rateValue !== null) {
+    return fail(`VAT percentage is set but the amount before VAT (${cfg.inputColumn}) is missing`);
+  }
+
+  // No VAT rate configured → existing line: historical fallback to the stored net.
+  if (legacyValue !== null) {
+    return { net: legacyValue, gross: cfg.direction === 'grossToNet' ? inputValue : null, rate: null, source: 'legacy-net' };
+  }
+  if (legacyNet.state === 'invalid') return fail(`invalid legacy principal before VAT (${CONTRACTUAL_PAYMENTS.items.legacyPrincipalBeforeVat}) "${legacyNet.raw}"`);
+  if (mode === 'statement') {
+    // Historical presentation: a line with nothing configured has always been shown with principal 0.
+    return { net: 0, gross: inputValue, rate: null, source: 'legacy-net' };
+  }
+  return fail(`no principal: ${cfg.inputColumn}/${CONTRACTUAL_PAYMENTS.items.legacyPrincipalBeforeVat} are empty and no VAT percentage (${cfg.rateColumn}) is set`);
+}
+
 export async function getPreviousSubitemBalances(
   parentItemId: string,
-  parentOriginalPrincipal: number,
+  /** Original net principal, or a resolver called ONLY when the line has no previous subitem (i.e. is unsettled). */
+  parentOriginalPrincipalOrResolver: number | (() => number),
   paymentCategory: PaymentCategory
 ): Promise<PreviousSubitemBalances> {
+  const parentOriginalPrincipal =
+    typeof parentOriginalPrincipalOrResolver === 'number' ? parentOriginalPrincipalOrResolver : 0;
   const sub = CONTRACTUAL_PAYMENTS.subitems;
   const query = `
     query GetSubitems($parentId: ID!) {
@@ -785,7 +885,10 @@ export async function getPreviousSubitemBalances(
 
   if (matching.length === 0) {
     return {
-      remainingPrincipal: parentOriginalPrincipal,
+      remainingPrincipal:
+        typeof parentOriginalPrincipalOrResolver === 'number'
+          ? parentOriginalPrincipalOrResolver
+          : parentOriginalPrincipalOrResolver(),
       remainingInterest: 0,
       remainingIndexation: 0,
       previousSubitemPaymentDate: null,
@@ -917,11 +1020,13 @@ export async function computeBalancesBeforePayment(
   actualPaymentAmountForThisItem: number,
   contractDetails: ContractDetails | null,
   /** Called only when this line actually needs the indices (index-linked and not already settled). */
-  getIndexValues: IndexValuesProvider
+  getIndexValues: IndexValuesProvider,
+  /** Original net principal of an unsettled line (called only when the line has no previous subitem). */
+  resolvePrincipal: (item: ContractualPaymentItem) => number = (item) => resolveContractualAmounts(item, 'settlement').net
 ): Promise<{ balances: BalancesBeforePayment; remaining: RemainingBalances }> {
   const previous = await getPreviousSubitemBalances(
     parentItemId,
-    contractualItem.principal,
+    () => resolvePrincipal(contractualItem),
     contractualItem.paymentCategory
   );
 
@@ -1332,6 +1437,10 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
     return { success: false, subitemsCreated: 0, error: 'Actual payment item not found' };
   }
 
+  if (actualPayment.inputIssue) {
+    return { success: false, subitemsCreated: 0, error: actualPayment.inputIssue };
+  }
+
   if (!actualPayment.receiptAmountBeforeVat || actualPayment.receiptAmountBeforeVat <= 0) {
     return { success: false, subitemsCreated: 0, error: 'Invalid or missing pre-VAT receipt amount' };
   }
@@ -1418,6 +1527,10 @@ export async function applyPayment(input: ApplyPaymentInput): Promise<ApplyPayme
     if (err instanceof IndexUnavailableError) {
       logIndexResolutionFailed({ operation: 'applyPayment', contractItemId: contractId, actualPaymentItemId }, err);
       return { success: false, subitemsCreated: 0, error: `Required index unavailable: ${err.message}` };
+    }
+    // A required VAT amount/rate is missing or invalid — nothing has been written yet.
+    if (err instanceof VatInputError) {
+      return { success: false, subitemsCreated: 0, error: err.message };
     }
     throw err;
   }

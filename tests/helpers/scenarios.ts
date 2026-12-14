@@ -22,9 +22,9 @@ export interface CustomerScenario {
   /** Key in golden-board.json when the scenario was renamed after the golden data was captured. */
   goldenKey?: string;
   category?: Category;
-  amount: number;
+  amount: number | string | null;
   amountBeforeVat?: number;
-  vat: number;
+  vat: number | string | null;
   receiptDate: string;
   indexDate?: string;
   contract: { rate: number; baseIndex?: number | string | null; baseIndexDate?: string; resolvedBaseIndex?: number | string | null };

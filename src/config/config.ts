@@ -11,8 +11,17 @@ export const CONTRACTUAL_PAYMENTS = {
     interestChargeStatus: "color_mm2chzyh",
     /** דירה | רישום זכויות — receipts only clear lines with the same category */
     paymentCategory: "color_mm2b2889",
-    /** קרן לפני מע"מ — principal balance for allocation (interest/indexation/principal) */
-    principalBeforeVat: "numeric_mm2bhrm1",
+    /**
+     * HISTORICAL FALLBACK ONLY (to be deleted): the old stored net principal (קרן לפני מע"מ).
+     * Read solely for existing lines that have NO VAT rate configured (`vatPercent` blank); a line with a
+     * configured rate always derives its principal from the input amount. Remove this entry, and its single
+     * consumer `resolveContractualAmounts`, once every line has a VAT rate (see the migration plan).
+     */
+    legacyPrincipalBeforeVat: "numeric_mm2bhrm1",
+    /** קרן כולל מע"מ — gross principal. Which column is the user input is decided in `VAT_BOARDS`. */
+    principalIncludingVat: "numeric_mm0tv8dx",
+    /** % מע"מ of the contractual line — used only to derive the original principal (never for settlement VAT) */
+    vatPercent: "numeric_mma1q64q",
     /** Payment completion status: הושלם | חלקי (unchanged when no actual payment applied) */
     paymentStatus: "color_mm0tdgw4",
   } as const,
@@ -106,9 +115,6 @@ export const APARTMENTS_BOARD = {
 } as const;
 
 /** Extra contractual payment columns used by the PDF statement */
-export const PDF_CONTRACTUAL_PAYMENTS = {
-  principalIncludingVat: "numeric_mm0tv8dx",
-} as const;
 
 export const ACTUAL_PAYMENTS = {
   boardId: "5092169396",
@@ -116,6 +122,7 @@ export const ACTUAL_PAYMENTS = {
     name: "name",
     /** Item ID on the pulse (mirrors the id used when creating subitem links) */
     pulseId: "pulse_id_mm1ygfs7",
+    /** Receipt amount including VAT (gross). Which column is the user input is decided in `VAT_BOARDS`. */
     receiptAmount: "numeric_mm0tyhpc",
     document: "file_mm0tcpmv",
     receiptType: "dropdown_mm0tv7z7",
@@ -129,8 +136,6 @@ export const ACTUAL_PAYMENTS = {
     amountForInterest: "numeric_mm1421wt",
     amountForIndexLinkage: "numeric_mm14ep9e",
     amountForPrincipal: "numeric_mm14bdn5",
-    /** Actual payment amount before VAT — copied to subitems actual payment column (numeric_mm1bp0ht) */
-    receiptAmountBeforeVat: "numeric_mm2bfks3",
     /** דירה | רישום זכויות — which contractual stream this receipt pays */
     paymentCategory: "color_mm2b4z50",
     /** % מע"מ — VAT rate; mirrored on contractual subitems (numeric_mm2bkbnx) */
@@ -141,3 +146,35 @@ export const ACTUAL_PAYMENTS = {
 export type ContractualPaymentsItemColumnKey = keyof typeof CONTRACTUAL_PAYMENTS.items;
 export type ContractualPaymentsSubitemColumnKey = keyof typeof CONTRACTUAL_PAYMENTS.subitems;
 export type ActualPaymentsColumnKey = keyof typeof ACTUAL_PAYMENTS.columns;
+
+// ─── VAT calculation direction (the ONLY place to change it) ─────────────────────────────────────────────────
+/**
+ * Per board: which amount the user types (`inputColumn`) and in which direction the other one is derived.
+ * - 'grossToNet': the input is the amount INCLUDING VAT; net = round(gross / (1 + VAT), 2).
+ * - 'netToGross': the input is the amount BEFORE VAT; gross = round(net × (1 + VAT), 2).
+ * Settlement, the PDF and every other amount consumer call `deriveVatAmounts` with this configuration, so
+ * switching a board is: change `direction` and point `inputColumn` at the new input column. The monday Formula
+ * columns that display the derived amount are display-only and are never queried.
+ */
+export type VatDirection = 'grossToNet' | 'netToGross';
+
+export interface VatBoardConfig {
+  direction: VatDirection;
+  /** Column the user types the amount into. */
+  inputColumn: string;
+  /** VAT percentage column (0 is a valid rate; blank is missing; the cell may hold 0.18 or 18). */
+  rateColumn: string;
+}
+
+export const VAT_BOARDS: { actual: VatBoardConfig; contractual: VatBoardConfig } = {
+  actual: {
+    direction: 'grossToNet',
+    inputColumn: ACTUAL_PAYMENTS.columns.receiptAmount, // numeric_mm0tyhpc
+    rateColumn: ACTUAL_PAYMENTS.columns.vatPercent, // numeric_mm2bnnc8
+  },
+  contractual: {
+    direction: 'grossToNet',
+    inputColumn: CONTRACTUAL_PAYMENTS.items.principalIncludingVat, // numeric_mm0tv8dx
+    rateColumn: CONTRACTUAL_PAYMENTS.items.vatPercent, // numeric_mma1q64q
+  },
+};
