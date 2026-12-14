@@ -6,10 +6,11 @@
  * tracked per category (subitems filtered by payment category). Registration lines have no
  * interest or indexation. Negative principal = discount / credit; positive receipts can absorb credit.
  *
- * Interest and indexation (apartment only) are calculated per payment from:
- * - Interest: Payment_Base_Amount × (r/365) × Late_Days + previous remaining interest
- * - Indexation: Payment_Base_Amount × (Current_Index/Base_Index - 1) + previous remaining indexation
- *   (Base_Index is always the contract base index; it does not roll forward between subitems)
+ * Interest and indexation (apartment only) accrue on the NOMINAL principal a receipt actually settles (see
+ * `extractCharges`): previously outstanding interest and indexation are paid first; the money left settles principal p
+ * with new interest p·ρ and new indexation p·μ, i.e. p = money / (1 + ρ + μ), where ρ = rate/365 × late days (7-day
+ * grace cliff) and μ = max(Current_Index/Base_Index − 1, 0). Base_Index is always the contract base index; it does
+ * not roll forward between subitems.
  */
 
 import { mondayQuery } from './mondayApi';
@@ -749,8 +750,8 @@ interface PreviousSubitemBalances {
   remainingPrincipal: number;
   remainingInterest: number;
   remainingIndexation: number;
-  /** Payment date of previous subitem (name), for index lookup. Null if first subitem. */
-  previousSubitemPaymentDate: string | null;
+  /** Number of earlier settlement subitems of this line (sizes the rounding-reconciliation tolerance). */
+  previousReceiptCount: number;
 }
 
 export interface ContractualAmounts {
@@ -891,7 +892,7 @@ export async function getPreviousSubitemBalances(
           : parentOriginalPrincipalOrResolver(),
       remainingInterest: 0,
       remainingIndexation: 0,
-      previousSubitemPaymentDate: null,
+      previousReceiptCount: 0,
     };
   }
 
@@ -918,23 +919,27 @@ export async function getPreviousSubitemBalances(
     }
   }
 
-  const previousSubitemPaymentDate = latest.name?.trim() || null;
-
   return {
     remainingPrincipal,
     remainingInterest,
     remainingIndexation,
-    previousSubitemPaymentDate,
+    previousReceiptCount: matching.length,
   };
 }
 
-/** Convert subitem name (e.g. "Mar 15, 2026") to ISO date for API calls */
-function parseSubitemNameToIsoDate(name: string | null): string | null {
-  if (!name?.trim()) return null;
-  const d = new Date(name);
-  if (isNaN(d.getTime())) return null;
-  return d.toISOString().slice(0, 10);
-}
+// ─── Charges accrued on the nominal principal actually settled ────────────────
+//
+// Both new charges are calculated on the NOMINAL principal that a receipt actually settles — never on the receipt
+// itself (which already contains the charges) and never on an indexed principal:
+//
+//   interest   = principal settled × ρ      ρ = annual rate / 365 × late days (0 within the 7-day grace period; beyond it all days count)
+//   indexation = principal settled × μ      μ = max(current index / contract base index − 1, 0)
+//   receipt    = principal settled × (1 + ρ + μ)   →   principal settled = receipt / (1 + ρ + μ)
+//
+// Previously outstanding interest and indexation are always paid first; only the money left after them settles
+// principal and accrues new charges. A receipt that settles no principal creates no new charge. Splitting a
+// payment into several receipts under identical conditions therefore does not change the total payable (apart from
+// the documented cent rounding).
 
 // ─── Compute interest (7-day grace) ───────────────────────────────────────────
 const GRACE_DAYS = 7;
@@ -957,54 +962,96 @@ function computeInterestLateDays(
   return diffDays;
 }
 
-function computeLateInterest(
-  interestBaseAmount: number,
-  interestRatePercent: number,
-  contractualDueDate: string | null,
-  paymentDate: string,
-  lateDaysOverride?: number
-): number {
-  if (interestBaseAmount <= 0) return 0;
+/**
+ * Rounding policy (all amounts in integer cents; one deterministic half-up rule):
+ *  - each new charge is rounded ONCE from its exact closed form; the principal settled is the remainder of the
+ *    money, so every cent received is allocated (conservation) and principal can never exceed what remains;
+ *  - when the money reaches the payoff of the remaining principal within a small tolerance, the line is settled
+ *    and the shortfall (a rounding difference) is taken from the NEW charges — indexation first, then interest —
+ *    and logged. It is never taken from principal and never exceeds the new charges, so no charge goes negative;
+ *  - the tolerance is 2 cents plus 1 cent per earlier receipt of the line (each earlier receipt can add at most one
+ *    cent of rounding noise), capped; a bigger shortfall stays outstanding as genuine debt.
+ */
+export const ROUNDING_TOLERANCE_BASE_CENTS = 2;
+export const ROUNDING_TOLERANCE_MAX_CENTS = 25;
 
-  const diffDays =
-    lateDaysOverride !== undefined
-      ? lateDaysOverride
-      : computeInterestLateDays(interestBaseAmount, contractualDueDate, paymentDate);
-  if (diffDays <= 0) return 0;
-
-  const r = interestRatePercent / 100;
-  const interest = interestBaseAmount * (r / 365) * diffDays;
-  const result = round(interest);
-
-  logger.info('Interest', {
-    formula: 'Payment_Base_Amount × (r / 365) × Late_Days',
-    calculation: `${interestBaseAmount} × (${r} / 365) × ${diffDays} = ${result}`,
-  });
-
-  return result;
+export function roundingToleranceCents(previousReceipts: number): number {
+  return Math.min(ROUNDING_TOLERANCE_BASE_CENTS + Math.max(previousReceipts, 0), ROUNDING_TOLERANCE_MAX_CENTS);
 }
 
-// ─── Compute indexation balance ──────────────────────────────────────────────
+const toCents = (euros: number): number => Math.round(euros * 100);
+/** Half-up; the epsilon only guards binary-float ties such as 0.285 × 100. */
+const roundHalfUpCents = (value: number): number => Math.floor(value + 0.5 + 1e-9);
 
-function computeIndexationBalance(
-  indexationBaseAmount: number,
-  currentIndex: number,
-  previousIndex: number
-): number {
-  if (indexationBaseAmount <= 0 || previousIndex <= 0) return 0;
+export interface ExtractedCharges {
+  /** NEW interest accrued by this receipt (euros), to be added to the previously outstanding interest. */
+  interest: number;
+  /** NEW indexation accrued by this receipt (euros), to be added to the previously outstanding indexation. */
+  indexation: number;
+  /** True when the money covers the whole remaining principal plus its charges (rounding tolerance included). */
+  settlesAll: boolean;
+  /** Cents of rounding shortfall absorbed from the new charges when settling (0 otherwise). */
+  reconciledCents: number;
+}
 
-  const ratio = currentIndex / previousIndex;
-  const indexation = indexationBaseAmount * (ratio - 1);
-  let result = round(indexation);
+/** The money of a payoff request (PDF): large enough to cover any line, small enough for exact cent arithmetic. */
+export const PAYOFF_MONEY = 1e12;
 
-  if (result < 0) result = 0;
+/**
+ * New interest and indexation caused by `money` being received against a line whose remaining NOMINAL principal is
+ * `remainingPrincipal`. `rho` / `mu` are the interest and index factors of this receipt (see above).
+ * Pure function — the allocation itself (interest → indexation → principal) is done by `allocatePayment`.
+ */
+export function extractCharges(input: {
+  money: number;
+  remainingPrincipal: number;
+  priorInterest: number;
+  priorIndexation: number;
+  rho: number;
+  mu: number;
+  toleranceCents?: number;
+}): ExtractedCharges {
+  const none: ExtractedCharges = { interest: 0, indexation: 0, settlesAll: false, reconciledCents: 0 };
+  const principal = toCents(input.remainingPrincipal);
+  // Previously outstanding charges are paid first; only what is left can settle principal.
+  const money = Math.max(toCents(input.money) - toCents(input.priorInterest) - toCents(input.priorIndexation), 0);
+  if (principal <= 0 || money <= 0) return none;
 
-  logger.info('Indexation', {
-    ratio: `${currentIndex} / ${previousIndex} = ${ratio.toFixed(4)}`,
-    calculation: `${indexationBaseAmount} × (${ratio.toFixed(4)} - 1) = ${indexationBaseAmount} × ${(ratio - 1).toFixed(4)} = ${result}`,
-  });
+  const rho = Math.max(input.rho, 0);
+  const mu = Math.max(input.mu, 0);
+  const fullInterest = roundHalfUpCents(principal * rho);
+  const fullIndexation = roundHalfUpCents(principal * mu);
+  const payoff = principal + fullInterest + fullIndexation;
+  // A rounding shortfall can only be absorbed by the NEW charges — never by principal — so it is limited to what
+  // those charges amount to (0 when the line accrues none). This also keeps both charges non-negative.
+  const absorbable = Math.min(input.toleranceCents ?? ROUNDING_TOLERANCE_BASE_CENTS, fullInterest + fullIndexation);
 
-  return result;
+  if (money >= payoff - absorbable) {
+    let shortfall = Math.max(payoff - money, 0);
+    let indexation = fullIndexation;
+    let interest = fullInterest;
+    const fromIndexation = Math.min(shortfall, indexation);
+    indexation -= fromIndexation;
+    shortfall -= fromIndexation;
+    interest -= shortfall;
+    return {
+      interest: interest / 100,
+      indexation: indexation / 100,
+      settlesAll: true,
+      reconciledCents: Math.max(payoff - money, 0),
+    };
+  }
+
+  const sigma = 1 + rho + mu;
+  let interest = roundHalfUpCents((money * rho) / sigma);
+  let indexation = roundHalfUpCents((money * mu) / sigma);
+  const excess = interest + indexation - money; // only possible for a few cents of money with large factors
+  if (excess > 0) {
+    const fromIndexation = Math.min(excess, indexation);
+    indexation -= fromIndexation;
+    interest -= excess - fromIndexation;
+  }
+  return { interest: interest / 100, indexation: indexation / 100, settlesAll: false, reconciledCents: 0 };
 }
 
 // ─── Compute balances before payment ─────────────────────────────────────────
@@ -1016,7 +1063,7 @@ export async function computeBalancesBeforePayment(
   paymentDate: string,
   /** Actual receipt date (`date_mm0tny6b`) for late-days vs contractual due — not the index override. */
   receiptDateForLateDays: string,
-  /** Amount available to allocate to this contractual item (pre-VAT). Used as base for interest+indexation. */
+  /** Money (pre-VAT) available to this contractual item; PAYOFF_MONEY asks for the payoff (PDF). */
   actualPaymentAmountForThisItem: number,
   contractDetails: ContractDetails | null,
   /** Called only when this line actually needs the indices (index-linked and not already settled). */
@@ -1054,6 +1101,7 @@ export async function computeBalancesBeforePayment(
 
   const interestRatePercent = contractDetails?.interestRatePercent ?? 0;
 
+  // Gate for the lazy index retrieval only (a line with nothing left to settle needs no index).
   const paymentBaseAmount = round(
     Math.min(
       Math.max(actualPaymentAmountForThisItem, 0),
@@ -1071,63 +1119,50 @@ export async function computeBalancesBeforePayment(
   const indexValues: IndexValues | null = indexLinked && !alreadySettled ? await getIndexValues() : null;
   const currentIndex = indexValues?.currentIndex ?? null;
   const previousIndex = indexValues?.baseIndex ?? null;
-  const currentIndexPeriod = indexValues?.currentIndexPeriod ?? 'N/A';
-  const baseIndexPeriod: string | null = indexValues?.baseIndexPeriod ?? null;
 
-  const dueForLateDays = contractualItem.contractualDueDate;
-
+  // Interest factor ρ: annual rate / 365 × late days (0 within the grace period or when interest is off).
   const interestLateDays = contractualItem.interestChargeStatus === "X"
     ? 0
     : computeInterestLateDays(
       paymentBaseAmount,
-      dueForLateDays,
+      contractualItem.contractualDueDate,
       receiptDateForLateDays
     );
+  const rho = (interestRatePercent / 100 / 365) * interestLateDays;
 
-  const calculatedInterest = contractualItem.interestChargeStatus === "X"
-    ? 0
-    : computeLateInterest(
-      paymentBaseAmount,
-      interestRatePercent,
-      dueForLateDays,
-      receiptDateForLateDays,
-      interestLateDays
-    );
-  const remainingInterestBefore = round(calculatedInterest + previous.remainingInterest);
+  // Index factor μ: index increase over the contract base index; never negative (floor 0).
+  const hasIndex = currentIndex !== null && previousIndex !== null && previousIndex > 0;
+  const mu = hasIndex ? Math.max((currentIndex - previousIndex) / previousIndex, 0) : 0;
+  const indexChangePercent = hasIndex ? round((currentIndex / previousIndex - 1) * 100) : 0;
 
-  let calculatedIndexation = 0;
-  let remainingIndexationBefore = 0;
-  let indexChangePercent = 0;
-
-  const baseIndexDate = previous.previousSubitemPaymentDate
-    ? previous.previousSubitemPaymentDate
-    : contractDetails?.baseIndexDate ?? 'numeric column';
-
-  if (indexValues) {
-    logger.info('Payment', {
-      paymentDate,
-      currentIndexPeriod,
-      baseIndexDate,
-      baseIndexPeriod: baseIndexPeriod ?? 'numeric column',
+  const charges = extractCharges({
+    money: actualPaymentAmountForThisItem,
+    remainingPrincipal: remainingPrincipalBefore,
+    priorInterest: previous.remainingInterest,
+    priorIndexation: previous.remainingIndexation,
+    rho,
+    mu,
+    toleranceCents: roundingToleranceCents(previous.previousReceiptCount),
+  });
+  if (charges.reconciledCents > 0) {
+    logger.warn('ROUNDING_RECONCILED', {
+      contractualItemId: contractualItem.id,
+      shortfallCents: charges.reconciledCents,
+      toleranceCents: roundingToleranceCents(previous.previousReceiptCount),
+      note: 'a rounding shortfall was absorbed from the new charges to settle the line',
     });
   }
-
-  if (!indexLinked) {
-    // indexation skipped
-  } else if (indexValues && currentIndex !== null && previousIndex !== null) {
-    calculatedIndexation = computeIndexationBalance(
-      paymentBaseAmount,
-      currentIndex,
-      previousIndex
-    );
-    remainingIndexationBefore = round(calculatedIndexation + previous.remainingIndexation);
-    if (previousIndex > 0) {
-      indexChangePercent = round((currentIndex / previousIndex - 1) * 100);
-    }
-  } else {
-    // already settled: nothing accrues, nothing is allocated
-    remainingIndexationBefore = round(previous.remainingIndexation);
-  }
+  logger.info('Charges on settled principal', {
+    contractualItemId: contractualItem.id,
+    lateDays: interestLateDays,
+    rho,
+    mu,
+    newInterest: charges.interest,
+    newIndexation: charges.indexation,
+    settlesAll: charges.settlesAll,
+  });
+  const remainingInterestBefore = round(previous.remainingInterest + charges.interest);
+  const remainingIndexationBefore = round(previous.remainingIndexation + charges.indexation);
 
   const balances: BalancesBeforePayment = {
     remainingPrincipalBefore,

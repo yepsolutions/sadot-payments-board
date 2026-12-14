@@ -15,6 +15,7 @@ import {
   ContractualPaymentItem,
   PaymentCategory,
   computeBalancesBeforePayment,
+  PAYOFF_MONEY,
   createIndexValuesProvider,
   fetchContractDetails,
   findMatchingContractualItems,
@@ -690,28 +691,6 @@ function resolveDisplayVatRate(options: {
   return 0;
 }
 
-/**
- * Indexation on remaining principal from the last receipt's index through today's index.
- * Presentation only — does not change allocation rules when applying payments.
- */
-function indexationFromLastPaymentToToday(
-  remainingPrincipal: number,
-  lastPaymentIndex: number | null,
-  todayIndex: number,
-  indexLinked: boolean
-): { indexation: number; indexChangePercent: number } {
-  if (!indexLinked || remainingPrincipal <= 0 || !lastPaymentIndex || lastPaymentIndex <= 0 || todayIndex <= 0) {
-    return { indexation: 0, indexChangePercent: 0 };
-  }
-  const ratio = todayIndex / lastPaymentIndex;
-  const indexation = round(remainingPrincipal * (ratio - 1));
-  const indexChangePercent = round((ratio - 1) * 100);
-  return {
-    indexation: Math.max(indexation, 0),
-    indexChangePercent,
-  };
-}
-
 function sanitizeFilename(name: string): string {
   const cleaned = name
     .replace(/[^\w\u0590-\u05FF\s-]/g, '')
@@ -896,14 +875,14 @@ async function buildPaymentStatementWithIndices(
     const remainingPrincipalRaw = previous.remainingPrincipal;
     const remainingPrincipalPositive = Math.max(remainingPrincipalRaw, 0);
     const isCredit = remainingPrincipalRaw < 0 || amounts.net < 0;
-    const paymentBase = remainingPrincipalPositive;
-
     const { balances, remaining } = await computeBalancesBeforePayment(
       item.id,
       item,
       today,
       today,
-      paymentBase,
+      // Payoff as of today: the same shared calculation as a settlement receiving more than the line needs, so a
+      // receipt of exactly this amount (same date / index period) closes the line.
+      PAYOFF_MONEY,
       contractDetails as ContractDetails | null,
       getIndexValues,
       () => amounts.net
@@ -930,8 +909,6 @@ async function buildPaymentStatementWithIndices(
         balancePreVat,
       });
     }
-
-    const latest = hasReceipts ? subitems[subitems.length - 1] : null;
 
     // Fully paid: one contractual row with green receipt sub-rows
     if (isFullyPaid) {
@@ -967,29 +944,20 @@ async function buildPaymentStatementWithIndices(
       visualStatus = 'due';
       nextPaymentAssigned = true;
 
-      const lastPaymentIndex =
-        latest?.currentIndexValue && latest.currentIndexValue > 0
-          ? latest.currentIndexValue
-          : balances.indexationBaseIndex || null;
       // Index-linked lines show today's index; a non-index-linked line shows none (and needs no CBS request).
       const indexLinkedRow = item.indexLinkedStatus !== 'X';
       const indexTodayForRow = indexLinkedRow ? await requireIndexToday() : null;
       const todayIndex = indexTodayForRow?.value ?? 0;
-      const accrued = indexationFromLastPaymentToToday(
-        remainingPrincipalPositive,
-        lastPaymentIndex,
-        todayIndex,
-        indexLinkedRow
-      );
+      // Everything needed to settle the remaining nominal principal today (outstanding + newly accrued charges).
       const interestPreVat = Math.max(remaining.interest, 0);
-      const indexationPreVat = accrued.indexation;
+      const indexationPreVat = Math.max(remaining.indexation, 0);
       interestInclVat = round(interestPreVat * vatMult);
       currentBalance = round(
         (remainingPrincipalPositive + interestPreVat + indexationPreVat) * vatMult
       );
       indexMonth = indexTodayForRow ? formatIndexPeriodHebrew(indexTodayForRow.period) : null;
       indexValue = indexTodayForRow ? todayIndex || null : null;
-      indexChangePercent = accrued.indexChangePercent;
+      indexChangePercent = balances.indexChangePercent;
       indexationAmount = round(indexationPreVat * vatMult);
     } else if (isRegistration || isCredit) {
       // Open registration / credit: show signed principal only (no indexation)

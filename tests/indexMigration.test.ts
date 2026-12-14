@@ -4,9 +4,11 @@
  * no .env, no credentials. Run: npm test
  *
  * Golden data (tests/fixtures/golden-board.json) was captured from the original monday-Indices-board
- * implementation BEFORE the migration. The CBS implementation must reproduce every financial output
- * exactly; the only differences are the two explicitly approved ones (index columns left empty for
- * non-indexed settlements).
+ * implementation BEFORE the migration. Everything that does not depend on the charge calculation (index values and
+ * periods, late days, VAT, statuses, parents, ids, names, registration lines, supplier flows) must still equal it
+ * exactly. The charge columns (interest, indexation, principal paid, remaining principal) are intentionally NOT taken
+ * from it any more: since the unified extraction (charges on the nominal principal settled) they are verified against
+ * an independent exact-rational oracle (tests/helpers/oracle.ts), scenario by scenario.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +29,9 @@ import {
   type CustomerScenario,
   type SupplierScenario,
 } from './helpers/scenarios';
-import { World, fullCbs, install, loadFixture, restore, type CbsFault } from './helpers/world';
+import { COLS, World, fullCbs, install, loadFixture, restore, type CbsFault } from './helpers/world';
+import { Fr, centsOf, devCents, oracleLateDays, spec } from './helpers/oracle';
+import { roundingToleranceCents } from '../src/services/paymentAllocation';
 import { CBS_INDEX_CODES, CbsSeriesError, fetchIndexSeries } from '../src/services/cbsApi';
 import { IndexUnavailableError, createIndexResolver, getIndexPeriodForPaymentDate } from '../src/services/indexResolver';
 
@@ -56,12 +60,110 @@ function goldenWithout(key: string, columns: string[]): unknown {
 
 // ─── 1. Financial parity with the golden data captured before the migration ──────────────────
 
+const { sub } = COLS;
+
+/** The six columns whose VALUES follow the charge calculation (everything else is compared with the golden data). */
+const CHARGE_COLS = [
+  sub.remainingInterestBeforePayment,
+  sub.remainingIndexationBeforePayment,
+  sub.interest,
+  sub.indexLinkage,
+  sub.principalPayment,
+  sub.remainingPrincipal,
+];
+
+function withoutChargeCols<T extends { created: Array<{ columnValues: Record<string, unknown> }> }>(out: T): T {
+  for (const c of out.created) for (const col of CHARGE_COLS) delete c.columnValues[col];
+  return out;
+}
+
+/**
+ * Verifies the charge columns of every created subitem against the exact oracle. The inputs of each line come from the
+ * scenario and from the golden data (late days, index values, principal before) — never from the code under test.
+ */
+function assertChargesMatchOracle(sc: CustomerScenario, g: any, actual: any): void {
+  if (sc.category === 'רישום זכויות') {
+    for (const [k, c] of actual.created.entries()) for (const col of CHARGE_COLS) assert.equal(c.columnValues[col], g.created[k].columnValues[col], `registration ${col}`);
+    return;
+  }
+  let left = Math.round((sc.amountBeforeVat ?? Number(sc.amount)) * 100);
+  actual.created.forEach((c: any, k: number) => {
+    const cv = c.columnValues as Record<string, string>;
+    const gv = g.created[k].columnValues as Record<string, string>;
+    const item = sc.items.find((i) => i.id === c.parentId)!;
+    const priorSubs = sc.prior?.[item.id] ?? [];
+    const last = priorSubs.at(-1)?.cols;
+    const P = centsOf(gv[sub.remainingPrincipalBeforePayment]);
+    const I0 = centsOf(last?.[sub.remainingInterest] ?? 0);
+    const X0 = centsOf(last?.[sub.remainingIndexLinkage] ?? 0);
+
+    const lateDays = interestLateDays(item, sc);
+    assert.equal(Number(gv[sub.interestLateDays]), lateDays, 'late days (cliff) agree with the independent rule');
+    const rho = item.interestCharge === 'X' ? Fr.of(0) : Fr.of(sc.contract.rate).div(Fr.of(100)).div(Fr.of(365)).mul(Fr.of(lateDays));
+    const mu =
+      item.indexLinked === 'X'
+        ? Fr.of(0)
+        : Fr.of(gv[sub.currentIndexValue]).sub(Fr.of(gv[sub.indexationBaseIndex])).div(Fr.of(gv[sub.indexationBaseIndex])).max(Fr.of(0));
+    const tol = roundingToleranceCents(priorSubs.length);
+    const o = spec({ moneyCents: left, principalCents: P, priorInterestCents: I0, priorIndexationCents: X0, rho, mu, toleranceCents: tol });
+
+    const interestPaid = centsOf(cv[sub.interest]);
+    const indexationPaid = centsOf(cv[sub.indexLinkage]);
+    const principalPaid = centsOf(cv[sub.principalPayment]);
+    const used = interestPaid + indexationPaid + principalPaid;
+    const slack = o.settlesAll ? tol : 0;
+
+    assert.ok(used <= left, 'never more than received');
+    if (!o.settlesAll) assert.equal(used, left, 'a partial settlement allocates every cent');
+    assert.equal(principalPaid === P, o.settlesAll, 'settled exactly when the oracle says so');
+    assert.ok(principalPaid <= P);
+    assert.ok(devCents(interestPaid, o.interest) <= 0.5 + 1e-6 + slack, `interest paid (${sc.name} #${k})`);
+    assert.ok(devCents(indexationPaid, o.indexation) <= 0.5 + 1e-6 + slack, `indexation paid (${sc.name} #${k})`);
+    assert.ok(devCents(principalPaid, o.principal) <= 1 + 1e-6 + slack, `principal paid (${sc.name} #${k})`);
+    assert.ok(devCents(centsOf(cv[sub.remainingInterestBeforePayment]), Fr.cents(I0).add(o.newInterest)) <= 0.5 + 1e-6 + slack, 'interest before payment');
+    assert.ok(devCents(centsOf(cv[sub.remainingIndexationBeforePayment]), Fr.cents(X0).add(o.newIndexation)) <= 0.5 + 1e-6 + slack, 'indexation before payment');
+    assert.equal(centsOf(cv[sub.remainingPrincipal]), P - principalPaid, 'remaining principal = principal before − principal paid');
+    left -= used;
+  });
+}
+
+/**
+ * Hand-derived exact results (receipt 60,000 / 30,000; contract rate 8%; golden index values and late days):
+ *  - before-15th: ρ = 0.08/365 × 133, μ = (cur − 130)/130 = 0.0807692… → new interest 1,575.826…, indexation 4,366.219…,
+ *    principal 54,057.954…  → rounded 1,575.83 / 4,366.22 / 54,057.95, remaining 100,000 − 54,057.95 = 45,942.05
+ *  - prior subitem (principal 40,000, interest 500, indexation 300 outstanding): the 800 goes first, the other 29,200
+ *    settle principal 25,306.343… with new interest 1,281.263…, indexation 2,612.393… → paid 1,781.26 / 2,912.39 and
+ *    principal 25,306.35 (the remainder of the money; 0.007 above the exact value), remaining 14,693.65
+ */
+const PINNED_CHARGES: Record<string, string[]> = {
+  'before-15th (day 14 -> month-2)': ['1575.83', '4366.22', '54057.95', '45942.05'],
+  'second payment on top of a prior subitem': ['1781.26', '2912.39', '25306.35', '14693.65'],
+};
+
+function interestLateDays(item: { due: string }, sc: CustomerScenario): number {
+  return oracleLateDays(item.due, sc.receiptDate);
+}
+
 for (const sc of CUSTOMER_SCENARIOS) {
-  test(`golden customer: ${sc.name}`, async () => {
+  test(`customer settlement: ${sc.name}`, async () => {
     const { out } = await runCustomer(sc);
     const key = `customer: ${sc.goldenKey ?? sc.name}`;
-    const expected = sc.goldenKey ? goldenWithout(key, ['numeric_mm2b6jvk', 'numeric_mm2b58jt']) : golden[key];
-    assert.deepStrictEqual(stripPeriod(plain(out)), expected);
+    const g = plain(golden[key]);
+    const expected = sc.goldenKey ? goldenWithout(key, ['numeric_mm2b6jvk', 'numeric_mm2b58jt']) : g;
+    const actual = stripPeriod(plain(out));
+    // 1. everything that does not depend on the charge calculation equals the golden data
+    assert.deepStrictEqual(withoutChargeCols(plain(actual) as any), withoutChargeCols(plain(expected) as any));
+    // 2. the charge columns equal the independent oracle
+    assertChargesMatchOracle(sc, g, stripPeriod(plain(out)));
+    // 3. exact pins for two scenarios, derived by hand with exact fractions (see the comments), as a precision anchor
+    const pin = PINNED_CHARGES[sc.name];
+    if (pin) {
+      const cv = out.created[0].columnValues as Record<string, string>;
+      assert.deepEqual(
+        [cv[sub.interest], cv[sub.indexLinkage], cv[sub.principalPayment], cv[sub.remainingPrincipal]],
+        pin
+      );
+    }
   });
 }
 for (const sc of SUPPLIER_APPLY_SCENARIOS) {
@@ -78,10 +180,54 @@ for (const sc of SUPPLIER_CALC_SCENARIOS) {
     assert.deepStrictEqual(plain(out), golden[`supplier-calc: ${sc.name}`]);
   });
 }
+/** Fields of the next-payment-due row that follow the payoff calculation (checked against the oracle below). */
+function withoutPayoffFields(r: any): any {
+  const x = plain(r);
+  delete x.data.summary.currentRemainingBalance;
+  for (const row of x.data.rows) {
+    if (row.visualStatus !== 'due') continue;
+    delete row.currentBalance;
+    for (const rc of row.receipts) {
+      if (!rc.isRemainder) continue;
+      for (const f of ['receiptAmount', 'indexationPaid', 'indexChangePercent', 'indexationAmount', 'interestPaid']) delete rc[f];
+    }
+  }
+  return x;
+}
+
 for (const sc of PDF_SCENARIOS) {
-  test(`golden PDF statement: ${sc.name}`, async () => {
+  test(`PDF statement: ${sc.name}`, async () => {
     const { result } = await runPdf(sc);
-    assert.deepStrictEqual(plain(result), golden[`pdf: ${sc.name}`]);
+    const g = golden[`pdf: ${sc.name}`];
+    // historical rows, header, stored receipt values, future rows: unchanged
+    assert.deepStrictEqual(withoutPayoffFields(result), withoutPayoffFields(g));
+
+    // next-due row: payoff of the remaining nominal principal today, from the exact oracle
+    const dueIdx = g.data.rows.findIndex((r: any) => r.visualStatus === 'due');
+    const dueGolden = g.data.rows[dueIdx];
+    const dueNew = (result.data as any).rows[dueIdx];
+    const item = sc.items.find((i) => i.name === dueGolden.milestoneDescription)!;
+    const last = sc.subs[item.id].at(-1)!.cols;
+    const P = centsOf(last[sub.remainingPrincipal]);
+    const today = g.data.header.generationDate as string;
+    const rho = Fr.of(sc.contract.rate).div(Fr.of(100)).div(Fr.of(365)).mul(Fr.of(oracleLateDays(item.due, today)));
+    const remainder = dueGolden.receipts.find((r: any) => r.isRemainder);
+    const cur = Fr.of(String(remainder.indexValue));
+    const base = Fr.of(String(g.data.header.baseIndex));
+    const mu = cur.sub(base).div(base).max(Fr.of(0));
+    const o = spec({ moneyCents: 100_000_000_000, principalCents: P, rho, mu });
+    const vat = Fr.of(String(last[sub.vatPercent])).div(Fr.of(100)).add(Fr.of(1));
+    const gross = (x: Fr) => x.mul(vat);
+    const newRem = dueNew.receipts.find((r: any) => r.isRemainder);
+
+    assert.ok(devCents(centsOf(newRem.interestPaid), gross(o.newInterest)) <= 1.5, 'interest due');
+    assert.ok(devCents(centsOf(newRem.indexationPaid), gross(o.newIndexation)) <= 1.5, 'indexation due');
+    assert.ok(devCents(centsOf(dueNew.currentBalance), gross(Fr.cents(P).add(o.newInterest).add(o.newIndexation))) <= 2.5, 'payoff');
+    assert.equal(newRem.indexChangePercent, Math.round(mu.num() * 10000) / 100, 'index change is measured from the contract base index');
+    assert.equal(dueNew.currentBalance, newRem.receiptAmount);
+    // the statement total moved by exactly the change of the due row
+    const delta = centsOf(dueNew.currentBalance) - centsOf(dueGolden.currentBalance);
+    assert.equal(centsOf((result.data as any).summary.currentRemainingBalance) - centsOf(g.data.summary.currentRemainingBalance), delta);
   });
 }
 
@@ -304,7 +450,7 @@ test('CBS page 2 failing is a failure, not a shorter series', async () => {
   assert.equal(w.writeCount, 0);
 });
 
-test('a transient CBS 5xx is retried once; the result then equals the golden output', async () => {
+test('a transient CBS 5xx is retried once; the result then equals the output of an undisturbed run', async () => {
   const cbs = fullCbs();
   let first = true;
   const real = cbs.handle.bind(cbs);
@@ -317,7 +463,8 @@ test('a transient CBS 5xx is retried once; the result then equals the golden out
     return real(url);
   };
   const { out } = await runCustomer(CUSTOMER_SCENARIOS[0], cbs);
-  assert.deepStrictEqual(stripPeriod(plain(out)), golden[`customer: ${CUSTOMER_SCENARIOS[0].name}`]);
+  const clean = await runCustomer(CUSTOMER_SCENARIOS[0]);
+  assert.deepStrictEqual(plain(out), plain(clean.out));
   assert.equal(cbs.requests.length, 2);
 });
 
@@ -325,7 +472,8 @@ test('pagination: a server page-size cap is followed to the end and gives the sa
   const cbs = fullCbs();
   cbs.pageCap = 100;
   const { w, out } = await runCustomer(CUSTOMER_SCENARIOS[0], cbs);
-  assert.deepStrictEqual(stripPeriod(plain(out)), golden[`customer: ${CUSTOMER_SCENARIOS[0].name}`]);
+  const clean = await runCustomer(CUSTOMER_SCENARIOS[0]);
+  assert.deepStrictEqual(plain(out), plain(clean.out));
   assert.equal(w.cbs.requestsFor(CONSTRUCTION), 2);
 });
 

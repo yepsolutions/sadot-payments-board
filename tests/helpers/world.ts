@@ -335,11 +335,8 @@ export class World {
           name: String(variables.itemName),
           created_at: new Date(Date.UTC(2026, 2, 1, 0, 0, ++this.clock)).toISOString(),
           category: this.actual.category,
-          cols: {
-            [sub.remainingPrincipal]: String(columnValues[sub.remainingPrincipal]),
-            [sub.remainingInterest]: String(columnValues[sub.remainingInterest]),
-            [sub.remainingIndexLinkage]: String(columnValues[sub.remainingIndexLinkage]),
-          },
+          // every written numeric/text column is kept, so the PDF reads back exactly what the settlement stored
+          cols: Object.fromEntries(Object.entries(columnValues).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, String(v)])),
         });
         this.subitemsByParent.set(parentId, list);
         return this.respond({ create_subitem: { id: `sub-${this.created.length}` } });

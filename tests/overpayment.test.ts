@@ -425,7 +425,13 @@ test('apartment: payment that does not cover interest + indexation + principal r
 
   const cv = created[0].columnValues;
   assert.equal(OVERPAY_COL in cv, false);
-  assert.equal(cv[sub.remainingPrincipal], '13.7'); // interest 13.70 and indexation 100 paid first
+  // Charges accrue on the nominal principal actually settled: ρ = 0.10/365 × 50 days = 0.0136986, μ = 0.10,
+  // M = 1,100 → principal = 1,100 / 1.1136986 = 987.70, interest 13.53, indexation 98.77 (independent hand derivation;
+  // the old "interest 13.70 and indexation 100 first on the whole principal" left 13.70 instead).
+  assert.equal(cv[sub.interest], '13.53');
+  assert.equal(cv[sub.indexLinkage], '98.77');
+  assert.equal(cv[sub.principalPayment], '987.7');
+  assert.equal(cv[sub.remainingPrincipal], '12.3');
   assert.deepEqual(statusUpdates, [{ itemId: '1', status: 'חלקי' }]);
 });
 
