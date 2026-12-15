@@ -168,12 +168,12 @@ function renderSummaryCards(data: PaymentStatementData): string {
       className: 'card-value-green',
     },
     {
-      title: 'סך הפרשי מדד שנפרעו/נצברו',
+      title: 'סך הפרשי הצמדה ששולמו',
       value: formatCurrency(data.summary.totalIndexationPaid),
       className: 'card-value-dark',
     },
     {
-      title: 'יתרה סופית לתשלום (כולל מדד נוכחי)',
+      title: 'יתרה לתשלום (כולל הצמדה וריבית)',
       value: formatCurrency(data.summary.currentRemainingBalance),
       className: 'card-value-red',
     },
@@ -460,7 +460,9 @@ export function buildPaymentStatementHtml(
       font-size: 7pt;
     }
 
-    .notes li { margin-bottom: 3px; }
+    /* eight notes in two columns: the block is never taller than the former five-note block */
+    .notes ul { column-count: 2; column-gap: 20px; }
+    .notes li { margin-bottom: 3px; break-inside: avoid; }
 
     .page-footer {
       margin-top: 8px;
@@ -489,7 +491,6 @@ export function buildPaymentStatementHtml(
       <div class="info-item"><span class="info-label">מספר חוזה:</span> ${text(data.header.contractNumber)}</div>
       <div class="info-item"><span class="info-label">פרויקט ונכס:</span> ${text(data.header.apartmentDescription)}</div>
       <div class="info-item"><span class="info-label">מדד בסיס בחוזה:</span> ${ltr(baseIndexText)}</div>
-      <div class="info-item"><span class="info-label">הצמדה לחוק המכר:</span> ${text('על פי חוק (50% מרכיב הבנייה)')}</div>
     </section>
 
     <section class="summary-cards">
@@ -545,13 +546,16 @@ export function buildPaymentStatementHtml(
     </div>
 
     <section class="notes">
-      <h3 class="notes-title">${text('מתודולוגיית חישוב והצמדה למדד (חוק המכר החדש)')}</h3>
+      <h3 class="notes-title">${text('מתודולוגיית חישוב הצמדה וריבית')}</h3>
       <ul>
-        <li>${text('כל הסכומים הכספיים בדוח כוללים מע״מ.')}</li>
-        <li>${text('מדד הבסיס נקבע לפי המדד הידוע ביום חתימת החוזה.')}</li>
-        <li>${text('הפרשי המדד מחושבים כהפרש בין המדד הידוע ביום התשלום לבין מדד הבסיס.')}</li>
-        <li>${text('חישוב ההצמדה מבוצע על 50% ממרכיב הבנייה בהתאם לחוק המכר.')}</li>
-        <li>${text('ריבית פיגורים מחושבת על בסיס יתרת הקרן, שיעור הריבית בחוזה וימי האיחור.')}</li>
+        <li>${text('כל הסכומים בדוח כוללים מע״מ.')}</li>
+        <li>${text('החיוב בהצמדה ו/או בריבית נקבע בהתאם לתנאי כל תשלום חוזי.')}</li>
+        <li>${text('מדד הבסיס נקבע בהתאם למדד הבסיס שהוגדר בחוזה.')}</li>
+        <li>${text('הריבית וההצמדה מחושבות ונגבות בהתאם לרכיב הקרן הנפרע במסגרת כל תקבול בפועל.')}</li>
+        <li>${text('ההצמדה מחושבת בהתאם לשיעור השינוי בין מדד הבסיס למדד הידוע במועד התשלום.')}</li>
+        <li>${text('תקופת הגרייס היא שבעה ימים ממועד התשלום החוזי. החל מהיום השמיני לאיחור, תחושב הריבית בגין מלוא תקופת האיחור, בהתאם לשיעור הריבית שנקבע בחוזה.')}</li>
+        <li>${text('סדר הפירעון: ריבית, הצמדה ולבסוף קרן.')}</li>
+        <li>${text('יתרת החוב מחושבת נכון למועד הפקת הדוח ועשויה להשתנות בהתאם למועד התשלום בפועל.')}</li>
       </ul>
     </section>
 
