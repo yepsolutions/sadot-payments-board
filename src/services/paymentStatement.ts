@@ -238,6 +238,17 @@ function parseStatusLabel(cv: { label?: string | null; value?: string | null }):
 
 function parseSubitemNameToIsoDate(name: string | null): string | null {
   if (!name?.trim()) return null;
+  // Names are written as "Mar 5, 2026" (a calendar day, no timezone): read the digits directly. Parsing them with
+  // `new Date` would be local midnight and shift the day in any server timezone east of UTC.
+  const m = /^([A-Za-z]{3})[A-Za-z]*\.? (\d{1,2}), (\d{4})$/.exec(name.trim());
+  const month = m ? ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[1].toLowerCase()) : -1;
+  if (m && month >= 0) {
+    const real = new Date(Date.UTC(+m[3], month, +m[2]));
+    // only a real calendar day (e.g. not "Feb 31"); anything else falls through to the previous parsing
+    if (real.getUTCMonth() === month && real.getUTCDate() === +m[2]) {
+      return `${m[3]}-${String(month + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    }
+  }
   const d = new Date(name);
   if (isNaN(d.getTime())) return null;
   return d.toISOString().slice(0, 10);

@@ -199,8 +199,20 @@ for (const sc of PDF_SCENARIOS) {
   test(`PDF statement: ${sc.name}`, async () => {
     const { result } = await runPdf(sc);
     const g = golden[`pdf: ${sc.name}`];
+    // Receipt dates: the golden file was captured on a UTC+2 machine and holds the day-early values the old parser
+    // produced there (e.g. 2025-06-09 for the subitem "Jun 10, 2025"). The correct value is the calendar day written
+    // in the subitem name, in every server timezone — assert that, then compare the rest.
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const isoOfName = (n: string) => { const [mon, d, y] = n.replace(',', '').split(' '); return `${y}-${String(MONTHS.indexOf(mon) + 1).padStart(2, '0')}-${d.padStart(2, '0')}`; };
+    (result.data as any).rows.forEach((row: any) => {
+      const item = sc.items.find((i) => i.name === row.milestoneDescription)!;
+      const paid = row.receipts.filter((r: any) => !r.isRemainder && r.receiptDate !== null);
+      paid.forEach((r: any, k: number) => assert.equal(r.receiptDate, isoOfName(sc.subs[item.id][k].name), `receipt date of ${item.name}`));
+    });
+    const noReceiptDates = (x: any) => { for (const row of x.data.rows) for (const r of row.receipts) if (!r.isRemainder) delete r.receiptDate; return x; };
+
     // historical rows, header, stored receipt values, future rows: unchanged
-    assert.deepStrictEqual(withoutPayoffFields(result), withoutPayoffFields(g));
+    assert.deepStrictEqual(noReceiptDates(withoutPayoffFields(result)), noReceiptDates(withoutPayoffFields(g)));
 
     // next-due row: payoff of the remaining nominal principal today, from the exact oracle
     const dueIdx = g.data.rows.findIndex((r: any) => r.visualStatus === 'due');

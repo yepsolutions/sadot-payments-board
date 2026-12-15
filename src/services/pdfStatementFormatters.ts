@@ -58,9 +58,12 @@ export function formatDateHe(dateStr: string | null | undefined): string {
     if (/^\d{2}\/\d{2}\/\d{4}$/.test(dateStr.trim())) return dateStr.trim();
     return '--';
   }
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
+  // An ISO date ("YYYY-MM-DD…") is UTC: read its calendar day with UTC getters so it prints the same day in every
+  // server timezone. Any other parseable text keeps the previous (local) reading.
+  const iso = /^\d{4}-\d{2}-\d{2}/.test(dateStr.trim());
+  const dd = String(iso ? d.getUTCDate() : d.getDate()).padStart(2, '0');
+  const mm = String((iso ? d.getUTCMonth() : d.getMonth()) + 1).padStart(2, '0');
+  const yyyy = iso ? d.getUTCFullYear() : d.getFullYear();
   return `${dd}/${mm}/${yyyy}`;
 }
 

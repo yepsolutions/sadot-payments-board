@@ -141,9 +141,10 @@ function formatDateForDisplay(dateStr: string): string {
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return dateStr;
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const month = months[d.getMonth()];
-  const day = d.getDate();
-  const year = d.getFullYear();
+  // dateStr is "YYYY-MM-DD" (UTC midnight): UTC getters keep the calendar day in every server timezone.
+  const month = months[d.getUTCMonth()];
+  const day = d.getUTCDate();
+  const year = d.getUTCFullYear();
   return `${month} ${day}, ${year}`;
 }
 

@@ -127,10 +127,12 @@ const SERIES_ID: Record<IndexSeriesKey, number> = {
  * Returns period as "MM-YYYY".
  */
 export function getIndexPeriodForPaymentDate(paymentDate: string): string {
+  // paymentDate is "YYYY-MM-DD" (UTC midnight): read it with UTC getters so the calendar day never depends on the
+  // server's timezone (local getters would shift the 15th to the 14th west of UTC).
   const d = new Date(paymentDate);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1; // 1-12
-  const day = d.getDate();
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1; // 1-12
+  const day = d.getUTCDate();
 
   let targetMonth: number;
   let targetYear: number;
